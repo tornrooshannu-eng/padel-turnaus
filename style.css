@@ -311,3 +311,7 @@ table.matrix .small { line-height: 1.1; margin-top: 2px; }
 .setgrid th:first-child { width: auto; }
 .tmatch .setgrid td:not(.names), .tmatch .setgrid th:not(:first-child) { width: 1%; white-space: nowrap; }
 .setgrid td.names { overflow-wrap: break-word; }
+
+/* ---------- tilastot ---------- */
+.report-link { display: flex; justify-content: space-between; align-items: center; width: 100%; margin: 10px 0; font-weight: 600; }
+#app > .section-label { margin: 16px 4px 6px; }

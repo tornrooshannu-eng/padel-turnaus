@@ -480,8 +480,10 @@ document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => {
 });
 
 function render() {
-  document.querySelectorAll('[data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === state.page || (state.page === 'player' && b.dataset.page === 'players')));
+  const tab = state.page === 'player' ? 'players' : state.page === 'stats' && state.statsBack === 'reports' ? 'reports' : state.page;
+  document.querySelectorAll('[data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === tab));
   if (state.page === 'stats') renderStats();
+  else if (state.page === 'reports') renderReports();
   else if (state.page === 'players') renderPlayers();
   else if (state.page === 'player') renderPlayer();
   else if (state.page === 'history') renderHistory();
@@ -1414,6 +1416,7 @@ function renderHistory() {
   <section class="card">
     <h2>Turnaushistoria (${all.filter(x => !hasParent(x)).length})</h2>
     <p class="muted small">Turnaukset ja tulokset tallentuvat tähän automaattisesti. ${cloudOn() ? 'Tiedot jaetaan porukan kesken ja säilyvät myös tällä laitteella.' : 'Tiedot säilyvät tämän laitteen selaimessa.'}</p>
+    ${all.some(x => x.finished) ? '<button id="toReportsBtn" class="report-link">📊 Tilastot ja raportit <span aria-hidden="true">→</span></button>' : ''}
     ${anyTennis ? `
     <div class="seg">
       <button data-hfilter="all" class="${filter === 'all' ? 'on' : ''}">Kaikki</button>
@@ -1434,6 +1437,8 @@ function renderHistory() {
   </section>`;
   app.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { state.historyOpen = b.dataset.open; save(); render(); window.scrollTo(0, 0); });
   app.querySelectorAll('[data-hfilter]').forEach(b => b.onclick = () => { state.histFilter = b.dataset.hfilter; save(); render(); });
+  const trb = document.getElementById('toReportsBtn');
+  if (trb) trb.onclick = () => { state.page = 'reports'; save(); render(); window.scrollTo(0, 0); };
   bindCloudCard();
   document.getElementById('exportBtn').onclick = exportDb;
   const file = document.getElementById('importFile');
@@ -1636,6 +1641,39 @@ function seriesStats(sid) {
   const summary = [...players.entries()].map(([key, p]) => ({ key, ...p, avg: p.placeSum / p.n }))
     .sort((a, b) => b.wins - a.wins || a.avg - b.avg || b.n - a.n || byName(a.name, b.name));
   return { tours, summary };
+}
+
+/* ---------- tilastot: kokoava näkymä raportteihin ---------- */
+function renderReports() {
+  const done = db.history.filter(h => h.finished);
+  const series = db.series.map(s => {
+    const { tours, summary } = seriesStats(s.id);
+    return { s, tours, leader: summary[0], last: tours.length ? tours[tours.length - 1].h.date : (s.created || '') };
+  }).sort((a, b) => (b.last || '').localeCompare(a.last || '') || byName(a.s.name, b.s.name));
+  const loose = done.filter(h => !h.seriesId && !h.finalOf).length;
+  const ranked = [...computeRatings().values()].filter(p => p.games > 0).sort((a, b) => b.r - a.r || byName(a.name, b.name));
+  app.innerHTML = `
+  <section class="card">
+    <h2>📊 Tilastot ja raportit</h2>
+    <p class="muted small" style="margin:0">${done.length ? `${done.length} valmista turnausta${done.length ? ` (${fmtDay(done.reduce((m, h) => h.date < m ? h.date : m, done[0].date))}–${fmtDay(done.reduce((m, h) => h.date > m ? h.date : m, done[0].date))})` : ''}.` : 'Ei vielä valmiita turnauksia.'} Valitse vakioturnaus nähdäksesi sen kokonaistilanteen, kauden pistepörssin ja yhteenvedon.</p>
+  </section>
+  ${series.length ? `<p class="section-label">Vakioturnaukset</p>
+  ${series.map(x => `
+  <button class="hist card" data-report="${esc(x.s.id)}">
+    <div class="top"><span>⭐ ${esc(x.s.name)}</span><span class="tag">${x.tours.length} turnausta</span></div>
+    <div class="muted small">${fmtFormat(x.s)}${x.tours.length ? ` · ${fmtDay(x.tours[0].h.date)}–${fmtDay(x.last)}` : ''}</div>
+    ${x.leader ? `<div>🏆 Eniten voittoja: <b>${esc(x.leader.name)}</b> (${x.leader.wins})</div>` : '<div class="muted small">Ei vielä valmiita turnauksia.</div>'}
+  </button>`).join('')}` : `
+  <section class="card"><p class="muted small" style="margin:0">Ei vielä vakioturnauksia. Säännöllisesti pelattavista turnauksista saa omat tilastot: avaa turnaus historiasta ja valitse "⭐ Tallenna vakioturnaukseksi".</p></section>`}
+  ${loose ? `<p class="muted small">${loose} turnausta ei kuulu mihinkään vakioturnaukseen – ne näkyvät rankingissa ja pelaajakorteissa.</p>` : ''}
+  <p class="section-label">Pelaajat</p>
+  <button class="hist card" id="toRankingBtn">
+    <div class="top"><span>🏅 Ranking ja ennätykset</span><span class="tag">${ranked.length} pelaajaa</span></div>
+    <div class="muted small">Kaikkien otteluiden ranking, ennätykset, saavutukset ja pelaajakortit</div>
+    ${ranked.length ? `<div>${ranked.slice(0, 3).map((p, i) => `${['🥇', '🥈', '🥉'][i]} ${esc(p.name)}`).join(' · ')}</div>` : ''}
+  </button>`;
+  app.querySelectorAll('[data-report]').forEach(b => b.onclick = () => { openStats(b.dataset.report, 'reports'); window.scrollTo(0, 0); });
+  document.getElementById('toRankingBtn').onclick = () => { state.page = 'players'; save(); render(); window.scrollTo(0, 0); };
 }
 
 function renderStats() {
