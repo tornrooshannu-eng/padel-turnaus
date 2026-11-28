@@ -5,10 +5,10 @@
 //   groups/{porukkakoodi}/tournaments/{id}      turnaus (pisteet erillisessä scores-kartassa)
 //   groups/{porukkakoodi}/series|lists/{id}     vakioturnaukset, pelaajalistat
 //   groups/{porukkakoodi}/players/{nimi}        tallennetut pelaajat
-import { FIREBASE_CONFIG } from './cloud-config.js?v=12';
+import { FIREBASE_CONFIG } from './cloud-config.js?v=13';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
-const KEY = 'padel-cloud';
+const KEY = 'padel-groups';   // { list: [{ id, name, adminToken? }], active } – app.js lukee saman avaimen
 const KINDS = ['tournaments', 'series', 'lists', 'players'];
 const App = window.PadelApp;
 
@@ -20,11 +20,36 @@ let ready = new Set();        // lajit, joista on saatu ensimmäinen tilannekuva
 let pushTimer = null;
 let status = 'off';           // off | connecting | online | offline | error
 let errorMsg = '';
-let group = loadGroup();
+let reg = loadReg();
+let group = reg.list.find(g => g.id === reg.active) || null;
 
 function freshLast() { return Object.fromEntries(KINDS.map(k => [k, new Map()])); }
-function loadGroup() { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch (e) { return null; } }
-function storeGroup(g) { try { g ? localStorage.setItem(KEY, JSON.stringify(g)) : localStorage.removeItem(KEY); } catch (e) { /* */ } }
+function loadReg() {
+  try { const r = JSON.parse(localStorage.getItem(KEY)); if (r && Array.isArray(r.list)) return r; } catch (e) { /* */ }
+  return { list: [], active: null };
+}
+function saveReg() { try { localStorage.setItem(KEY, JSON.stringify(reg)); } catch (e) { /* */ } }
+function storeGroup(g) {   // päivitä porukan tiedot rekisteriin (esim. ylläpitäjätunniste)
+  const i = reg.list.findIndex(x => x.id === g.id);
+  if (i >= 0) reg.list[i] = g; else reg.list.push(g);
+  saveReg();
+}
+const dirtyKey = () => 'padel-cloud-dirty@' + (group ? group.id : '');
+const LOCAL_KEYS = ['padel-turnaus-v1', 'padel-db-v1'];
+/* Siirrä "vain tämä laite" -tiedot porukan tiedoiksi (ensimmäinen porukka luodaan/liitytään). */
+function adoptLocalData(gid) {
+  try {
+    let any = false;
+    for (const k of LOCAL_KEYS) {
+      const v = localStorage.getItem(k);
+      if (v !== null) { localStorage.setItem(k + '@' + gid, v); localStorage.removeItem(k); any = true; }
+    }
+    if (any) localStorage.setItem('padel-cloud-dirty@' + gid, '1');
+  } catch (e) { /* */ }
+}
+function forgetLocalData(gid) {
+  try { for (const k of [...LOCAL_KEYS, 'padel-cloud-dirty']) localStorage.removeItem(k + '@' + gid); } catch (e) { /* */ }
+}
 function setStatus(s, msg = '') {
   if (s === status && msg === errorMsg) return;
   status = s; errorMsg = msg; App.cloudChanged();
@@ -106,7 +131,7 @@ function schedulePush() {
   if (!group) return;
   if (!fb || ready.size < KINDS.length) {
     // yhteys katki (ei vielä kertaakaan muodostettu): lähetetään kaikki, kun yhteys palaa
-    if (status === 'error' || status === 'offline') { try { localStorage.setItem('padel-cloud-dirty', '1'); } catch (e) { /* */ } }
+    if (status === 'error' || status === 'offline') { try { localStorage.setItem(dirtyKey(), '1'); } catch (e) { /* */ } }
     return;
   }
   clearTimeout(pushTimer);
@@ -173,15 +198,15 @@ function listen() {
   }
 }
 
-async function connect(mergeLocal) {
+async function connect() {
   setStatus('connecting');
   try {
     await loadSdk();
     await ensureAuth();
     last = freshLast();
     let dirty = false;
-    try { dirty = !!localStorage.getItem('padel-cloud-dirty'); } catch (e) { /* */ }
-    if (mergeLocal || dirty) { pushNow(); try { localStorage.removeItem('padel-cloud-dirty'); } catch (e) { /* */ } }   // tyhjä vertailukohta = kaikki paikalliset tiedot pilveen
+    try { dirty = !!localStorage.getItem(dirtyKey()); } catch (e) { /* */ }
+    if (dirty) { pushNow(); try { localStorage.removeItem(dirtyKey()); } catch (e) { /* */ } }   // tyhjä vertailukohta = kaikki paikalliset tiedot pilveen
     listen();
     checkAdmin();
   } catch (e) {
@@ -195,7 +220,7 @@ function disconnect() {
   ready = new Set(); last = freshLast(); sig = {};
 }
 
-window.addEventListener('online', () => { if (group && (status === 'error' || status === 'offline') && !unsubs.length) connect(false); else if (group) setStatus('online'); });
+window.addEventListener('online', () => { if (group && (status === 'error' || status === 'offline') && !unsubs.length) connect(); else if (group) setStatus('online'); });
 window.addEventListener('offline', () => { if (group) setStatus('offline'); });
 
 /* --- julkinen rajapinta app.js:lle --- */
@@ -242,32 +267,56 @@ window.PadelCloud = {
   inviteLink() { return group ? location.origin + location.pathname + '#liity=' + group.id : ''; },
   adminLink() { return group && group.adminToken ? location.origin + location.pathname + '#liity=' + group.id + '&yp=' + group.adminToken : ''; },
   notifyLocalChange: schedulePush,
+  get groups() { return reg.list.map(g => ({ id: g.id, name: g.name, active: g.id === reg.active })); },
+  /* Seuraavat vaihtavat aktiivisen porukan: kutsujan (app.js) pitää ladata sivu uudelleen,
+     jotta oikean porukan tiedot otetaan käyttöön. */
   async createGroup(name) {
     await loadSdk(); await ensureAuth();
     const id = newGroupId();
     await fb.F.setDoc(fb.F.doc(fb.fs, 'groups', id), { name, created: new Date().toISOString() });
+    const firstFromLocal = !reg.active;
+    disconnect();
     group = { id, name }; storeGroup(group);
     await claimAdmin();
-    await connect(true);
+    if (firstFromLocal) adoptLocalData(id);   // ensimmäinen porukka: tämän laitteen tiedot mukaan
+    reg.active = id; saveReg();
   },
   async joinGroup(id, adminToken) {
     await loadSdk(); await ensureAuth();
-    const snap = await fb.F.getDoc(fb.F.doc(fb.fs, 'groups', id));
-    if (!snap.exists()) throw new Error('Porukkaa ei löytynyt. Tarkista koodi tai linkki.');
-    group = { id, name: snap.data().name || 'Porukka' }; storeGroup(group);
-    let badToken = false;
-    if (adminToken) { try { await becomeAdmin(adminToken); } catch (e) { badToken = true; } }
-    await connect(true);
-    if (badToken) throw new Error('Liityit porukkaan jäsenenä, mutta ylläpitäjälinkki ei kelpaa.');
+    const known = reg.list.find(g => g.id === id);
+    let entry = known;
+    if (!known) {
+      const snap = await fb.F.getDoc(fb.F.doc(fb.fs, 'groups', id));
+      if (!snap.exists()) throw new Error('Porukkaa ei löytynyt. Tarkista koodi tai linkki.');
+      entry = { id, name: snap.data().name || 'Porukka' };
+    }
+    const firstFromLocal = !reg.active && !known;
+    disconnect();
+    group = entry; storeGroup(group);
+    if (firstFromLocal) adoptLocalData(id);
+    reg.active = id; saveReg();
+    if (adminToken && adminToken !== entry.adminToken) {
+      try { await becomeAdmin(adminToken); }
+      catch (e) { throw new Error('Liityit porukkaan jäsenenä, mutta ylläpitäjälinkki ei kelpaa.'); }
+    }
+  },
+  switchTo(id) {
+    reg.active = id && reg.list.some(g => g.id === id) ? id : null; saveReg();
   },
   claimAdmin,
   leave() {
-    disconnect(); group = null; isAdmin = false; hasAdmin = false; storeGroup(null); setStatus('off');
+    if (!group) return;
+    const id = group.id;
+    disconnect();
+    reg.list = reg.list.filter(g => g.id !== id);
+    reg.active = reg.list.length ? reg.list[0].id : null; saveReg();
+    forgetLocalData(id);
+    group = null; isAdmin = false; hasAdmin = false; setStatus('off');
   },
 };
 
 if (FIREBASE_CONFIG) {
-  if (group) connect(false);
+  if (group) connect();
   const m = location.hash.match(/liity=([A-Za-z0-9]{20,})(?:&yp=([A-Za-z0-9]{20,}))?/);
   if (m) { history.replaceState(null, '', location.pathname + location.search); App.offerJoin(m[1], m[2]); }
 }
