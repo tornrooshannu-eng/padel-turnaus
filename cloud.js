@@ -5,7 +5,7 @@
 //   groups/{porukkakoodi}/tournaments/{id}      turnaus (pisteet erillisessä scores-kartassa)
 //   groups/{porukkakoodi}/series|lists/{id}     vakioturnaukset, pelaajalistat
 //   groups/{porukkakoodi}/players/{nimi}        tallennetut pelaajat
-import { FIREBASE_CONFIG } from './cloud-config.js?v=14';
+import { FIREBASE_CONFIG } from './cloud-config.js?v=15';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const KEY = 'padel-groups';   // { list: [{ id, name, adminToken? }], active } – app.js lukee saman avaimen
