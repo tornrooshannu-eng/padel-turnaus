@@ -1,8 +1,39 @@
-# Pilvitesti (porukat)
+# Testit
+
+| Testi | Mitä | Aja |
+|---|---|---|
+| Yksikkötestit (`tests/unit/`) | Tennispisteiden laskenta (`tennis.js`), millisekunneissa | repon juuressa `npm test` |
+| Mutaatiotestaus (Stryker) | Kuinka hyvin yksikkötestit huomaavat virheitä | repon juuressa `npm run test:mutation` |
+| Pilvitesti (`tests/cloud.test.js`) | Porukat ja synkronointi selaimella Firebase-emulaattoria vastaan | `tests`-kansiossa `npm test` |
+
+Yksikkö- ja mutaatiotestit tarvitsevat vain Node.js 20+:n. Asenna ensin repon juuressa `npm install`.
+
+## Mutaatiotestaus
+
+Stryker tekee `tennis.js`:ään pieniä tahallisia virheitä (mutantteja), esim. `>=` → `>` tai `&&` → `||`,
+ja ajaa yksikkötestit jokaista vastaan. Jos testit huomaavat virheen, mutantti "kuolee". Jos eivät,
+se "selviää" – silloin kyseistä kohtaa ei testata kunnolla, tai muutos ei vaikuta toimintaan.
+
+Ajo kestää alle minuutin. Raportti: `reports/mutation/mutation.html` (selvinneet mutantit koodirivien kohdalla).
+
+Tilanne pilotin jälkeen: **94 %** (382 kuollut + 4 aikakatkaisua / 410). Kaikki 24 selvinnyttä mutanttia on
+todettu ekvivalenteiksi eli toimintaan vaikuttamattomiksi vertaamalla niitä alkuperäiseen koodiin kaikilla
+erätulosyhdistelmillä ja satunnaisilla pistelokeilla. Ne kertovat päällekkäisestä koodista:
+
+- `tennisReplay`: alkuarvot asetetaan kahdesti (rivit 16–18), ja supertiebreakin oma haara (rivi 29)
+  tuottaa saman tuloksen kuin tavallinen tiebreak-haara.
+- `setsToLog`: erävertailu ja pistelokin pituuden tarkistus (rivit 83–88) hylkäävät osin samat tapaukset.
+
+Kun lisäät `tennis.js`:ään toimintoja, aja mutaatiotestaus ja käy uudet selvinneet mutantit läpi.
+
+Huom: Strykerin tekstiraportti ei näytä sulkeita. Esim. `a || b && c` voi tarkoittaa `(a || b) && c`.
+
+## Pilvitesti (porukat)
 
 Testaa porukkatoiminnot kahdella simuloidulla puhelimella Firebase-emulaattoria vastaan:
 porukan luonti, liittyminen kutsulinkillä, toinen porukka omana näkymänään, porukan vaihto,
-reaaliaikainen tulosten synkronointi, porukasta poistuminen ja vanhan tallennusmuodon siirto.
+reaaliaikainen tulosten synkronointi, porukasta poistuminen, vanhan tallennusmuodon siirto ja
+ennen pilviyhteyttä tehdyt poistot.
 
 Testi ei koske oikeaan tietokantaan: se käyttää Firebasen demo-projektia (`demo-padel`) ja
 estää yhteydet oikeisiin Googlen palvelimiin. Sovelluksen koodia ei muuteta testiä varten.
