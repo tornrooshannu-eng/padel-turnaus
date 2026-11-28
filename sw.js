@@ -1,13 +1,13 @@
 /* Service worker: sovellus toimii myös ilman nettiyhteyttä.
    Muista nostaa VERSION ja index.html:n ?v= -tunnisteet jokaisessa julkaisussa. */
-const VERSION = 'v13';
+const VERSION = 'v14';
 const CACHE = 'padel-' + VERSION;
 const SHELL = [
   './',
-  'style.css?v=13',
-  'app.js?v=13',
-  'cloud.js?v=13',
-  'cloud-config.js?v=13',
+  'style.css?v=14',
+  'app.js?v=14',
+  'cloud.js?v=14',
+  'cloud-config.js?v=14',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',

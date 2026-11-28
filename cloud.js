@@ -5,7 +5,7 @@
 //   groups/{porukkakoodi}/tournaments/{id}      turnaus (pisteet erillisessä scores-kartassa)
 //   groups/{porukkakoodi}/series|lists/{id}     vakioturnaukset, pelaajalistat
 //   groups/{porukkakoodi}/players/{nimi}        tallennetut pelaajat
-import { FIREBASE_CONFIG } from './cloud-config.js?v=13';
+import { FIREBASE_CONFIG } from './cloud-config.js?v=14';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const KEY = 'padel-groups';   // { list: [{ id, name, adminToken? }], active } – app.js lukee saman avaimen
@@ -18,6 +18,9 @@ let last = freshLast();       // id -> { json, form }: viimeksi pilvessä nähty
 let sig = {};                 // laji -> allekirjoitus (turhien päivitysten ohitus)
 let ready = new Set();        // lajit, joista on saatu ensimmäinen tilannekuva
 let pushTimer = null;
+let authed = false;           // kirjautuminen valmis: kirjoituksia voi lähettää (Firestore jonottaa ne)
+let base = null;              // paikalliset tiedot sivun latautuessa = viimeksi pilvestä saatu tila
+let pendingLocal = false;     // muutoksia tehty ennen kuin yhteys oli valmis
 let status = 'off';           // off | connecting | online | offline | error
 let errorMsg = '';
 let reg = loadReg();
@@ -127,10 +130,23 @@ async function ensureAuth() {
 const col = kind => fb.F.collection(fb.fs, 'groups', group.id, kind);
 
 /* --- lähetys: vertaa paikallista tietokantaa viimeksi nähtyyn ja kirjoita vain muutokset --- */
+/* Paikallisen tietokannan tila pilvimuodossa (vertailukohta muutoksille). */
+function localForms() {
+  const db = App.getDb(), out = freshLast();
+  for (const kind of KINDS) for (const obj of listOf(db, kind)) {
+    const form = toForm(kind, obj);
+    out[kind].set(idOf(kind, obj), { json: stable(form), form });
+  }
+  return out;
+}
+const copyLast = l => Object.fromEntries(KINDS.map(k => [k, new Map(l[k])]));
+
 function schedulePush() {
   if (!group) return;
-  if (!fb || ready.size < KINDS.length) {
-    // yhteys katki (ei vielä kertaakaan muodostettu): lähetetään kaikki, kun yhteys palaa
+  if (!fb || !authed) {
+    // yhteys ei vielä valmis: muutokset lähetetään vertaamalla latauksenaikaiseen tilaan, kun yhteys on valmis
+    pendingLocal = true;
+    // jos sovellus suljetaan ennen yhteyttä, seuraava käynnistys lähettää kaikki paikalliset tiedot
     if (status === 'error' || status === 'offline') { try { localStorage.setItem(dirtyKey(), '1'); } catch (e) { /* */ } }
     return;
   }
@@ -199,14 +215,18 @@ function listen() {
 }
 
 async function connect() {
+  if (!base) base = localForms();   // ennen ensimmäistäkään odotusta: käyttäjä ei ole vielä ehtinyt muuttaa mitään
   setStatus('connecting');
   try {
     await loadSdk();
     await ensureAuth();
-    last = freshLast();
+    authed = true;
+    // muutokset, jotka tehtiin yhteyttä odottaessa (myös poistot), lähetetään latauksenaikaiseen tilaan verraten
+    last = copyLast(base);
+    if (pendingLocal) { pendingLocal = false; pushNow(); }
     let dirty = false;
     try { dirty = !!localStorage.getItem(dirtyKey()); } catch (e) { /* */ }
-    if (dirty) { pushNow(); try { localStorage.removeItem(dirtyKey()); } catch (e) { /* */ } }   // tyhjä vertailukohta = kaikki paikalliset tiedot pilveen
+    if (dirty) { last = freshLast(); pushNow(); try { localStorage.removeItem(dirtyKey()); } catch (e) { /* */ } }   // tyhjä vertailukohta = kaikki paikalliset tiedot pilveen
     listen();
     checkAdmin();
   } catch (e) {
@@ -217,7 +237,7 @@ async function connect() {
 function disconnect() {
   unsubs.forEach(u => u()); unsubs = [];
   clearTimeout(pushTimer); pushTimer = null;
-  ready = new Set(); last = freshLast(); sig = {};
+  ready = new Set(); last = freshLast(); sig = {}; authed = false;
 }
 
 window.addEventListener('online', () => { if (group && (status === 'error' || status === 'offline') && !unsubs.length) connect(); else if (group) setStatus('online'); });
