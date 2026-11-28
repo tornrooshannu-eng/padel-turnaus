@@ -35,13 +35,15 @@ async function phone(b, label) {
     }
     r.fulfill({ status: 200, contentType: types[path.extname(fp)] || 'application/octet-stream', body });
   });
-  await ctx.route('https://www.gstatic.com/firebasejs/10.12.2/*', r => {
+  await ctx.route('https://www.gstatic.com/firebasejs/10.12.2/*', async r => {
+    if (ctx.sdkDelay) await sleep(ctx.sdkDelay);   // hidas verkko: pilviyhteys muodostuu viiveellä
     const fp = path.join(FB, path.basename(new URL(r.request().url()).pathname));
     r.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(fp) });
   });
   // turvaverkko: oikeaan Firebaseen ei saa koskaan päätyä
   await ctx.route(u => /(googleapis|firebaseio|firebaseapp)\.com$/.test(u.hostname), r => { console.log(`[${label}] ESTETTY OIKEA FIREBASE`, r.request().url()); fails++; r.abort(); });
   const p = await ctx.newPage();
+  p.ctx = ctx;
   p.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[${label}] ${m.type()}`, m.text().slice(0, 160)); });
   p.answers = [];
   p.log = [];
@@ -183,6 +185,37 @@ async function openLink(p, url, gid) {
   check(await cloud(Cp, () => !localStorage.getItem('padel-cloud') && !localStorage.getItem('padel-db-v1')), 'vanhat avaimet siirretty');
   const nTi = (await cloudTournaments(gid)).length;
   check(nTi === 1, 'pilvessä edelleen 1 Tiistain turnaus (ei kaksoiskappaleita)');
+
+  console.log('12. Poisto heti sivun latauksen jälkeen, ennen kuin pilviyhteys on valmis');
+  check((await cloudTournaments(gid)).length === 1, 'Tiistaissa 1 turnaus ennen poistoa');
+  B.ctx.sdkDelay = 2500;
+  await B.reload();
+  B.ctx.sdkDelay = 0;
+  check(await cloud(B, () => PadelCloud.status) !== 'online', 'pilviyhteys ei vielä valmis poistettaessa');
+  await B.click('[data-page="history"]');
+  await B.click('[data-open]');
+  await B.click('#delHistBtn');
+  check(!(await historyText(B)).includes('Antti'), 'turnaus poistui heti B:n näkymästä');
+  await waitOnline(B); await sleep(2500);
+  check(!(await historyText(B)).includes('Antti'), 'turnaus ei palannut, kun yhteys muodostui');
+  check((await cloudTournaments(gid)).length === 0, 'turnaus poistui myös pilvestä');
+  await A.click('#groupBtn');
+  await reloadWait(A, () => A.click(`[data-gsw="${gid}"]`));
+  check(!(await historyText(A)).includes('Antti'), 'A ei enää näe poistettua turnausta');
+
+  console.log('13. Vanhentuneet tiedot + muutos ennen yhteyttä ei poista muiden uusia turnauksia');
+  B.ctx.sdkDelay = 6000;
+  await B.reload();                                   // B:n vertailukohta otetaan nyt
+  B.ctx.sdkDelay = 0;
+  await startTournament(A, ['Olli', 'Sami', 'Jari', 'Heikki']);   // A lisää turnauksen, jota B ei vielä tiedä
+  check(await cloud(B, () => PadelCloud.status) !== 'online', 'B:n yhteys ei vielä valmis');
+  await startTournament(B, ['Eero', 'Tero', 'Arto', 'Pasi']);    // B tekee oman muutoksen ennen yhteyttä
+  await waitOnline(B); await sleep(3000);
+  const names = (await cloudTournaments(gid)).map(d => JSON.stringify(d.fields.players));
+  check(names.length === 2 && names.some(n => n.includes('Olli')) && names.some(n => n.includes('Eero')), `pilvessä sekä A:n että B:n turnaus (${names.length})`);
+  const bt = await historyText(B), at = await historyText(A);
+  check(bt.includes('Olli') && bt.includes('Eero'), 'B näkee molemmat');
+  check(at.includes('Olli') && at.includes('Eero'), 'A näkee molemmat');
 
   console.log(fails ? `\n${fails} TARKISTUSTA EPÄONNISTUI` : '\nKaikki tarkistukset OK');
   await b.close();
