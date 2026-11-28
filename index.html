@@ -22,11 +22,12 @@
     document.documentElement.setAttribute('data-theme', t);
   })();
 </script>
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 <header class="topbar">
   <h1>Padel-turnaus</h1>
+  <button id="groupBtn" class="group-btn" hidden aria-label="Vaihda porukkaa"></button>
   <nav class="nav">
     <button data-page="tournament">Turnaus</button>
     <button data-page="history">Historia</button>
@@ -39,7 +40,7 @@
 </header>
 <main id="app"></main>
 <dialog id="picker" aria-labelledby="pickerTitle"></dialog>
-<script src="app.js?v=12"></script>
-<script type="module" src="cloud.js?v=12"></script>
+<script src="app.js?v=13"></script>
+<script type="module" src="cloud.js?v=13"></script>
 </body>
 </html>

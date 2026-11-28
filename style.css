@@ -56,6 +56,15 @@ body {
 .topbar h1 { margin: 0; font-size: 1.15rem; flex: 1; white-space: nowrap; }
 .topbar .nav { order: 2; }
 .topbar .theme-switch { order: 3; }
+.topbar .group-btn { order: 1; }
+.group-btn {
+  max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 5px 12px; font-size: .85rem; border-radius: 99px;
+  background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.45); color: inherit;
+}
+.grow-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.grow-list button { display: flex; justify-content: space-between; align-items: center; text-align: left; width: 100%; }
+.grow-list button.on { border-color: var(--accent); font-weight: 600; }
 @media (max-width: 479px) {
   .topbar .nav { order: 4; flex-basis: 100%; }
   .topbar .nav button { flex: 1; }

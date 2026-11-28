@@ -3,8 +3,35 @@
    - Nykyinen turnaus: localStorage 'padel-turnaus-v1'
    - Tietokanta (tallennetut pelaajat, listat, turnaushistoria): localStorage 'padel-db-v1' */
 
-const STORAGE_KEY = 'padel-turnaus-v1';
-const DB_KEY = 'padel-db-v1';
+/* Porukat: jokaisella porukalla on oma tietokantansa ja oma käynnissä oleva turnauksensa.
+   padel-groups = { list: [{ id, name, adminToken? }], active: id | null }
+   Avaimet: 'padel-turnaus-v1@<id>' ja 'padel-db-v1@<id>'; ilman porukkaa (vain tämä laite) ilman päätettä. */
+const GROUPS_KEY = 'padel-groups';
+function loadGroups() {
+  let g = null;
+  try { g = JSON.parse(localStorage.getItem(GROUPS_KEY)); } catch (e) { /* */ }
+  if (g && Array.isArray(g.list)) return g;
+  g = { list: [], active: null };
+  try {
+    // vanha muoto: yksi porukka avaimessa 'padel-cloud', tiedot avaimissa ilman päätettä
+    const old = JSON.parse(localStorage.getItem('padel-cloud'));
+    if (old && old.id) {
+      g = { list: [old], active: old.id };
+      for (const k of ['padel-turnaus-v1', 'padel-db-v1', 'padel-cloud-dirty']) {
+        const v = localStorage.getItem(k);
+        if (v !== null) { localStorage.setItem(k + '@' + old.id, v); localStorage.removeItem(k); }
+      }
+    }
+    localStorage.setItem(GROUPS_KEY, JSON.stringify(g));
+    localStorage.removeItem('padel-cloud');
+  } catch (e) { /* ei tallennusta */ }
+  return g;
+}
+const groups = loadGroups();
+if (groups.active && !groups.list.some(x => x.id === groups.active)) groups.active = null;
+const NS = groups.active ? '@' + groups.active : '';
+const STORAGE_KEY = 'padel-turnaus-v1' + NS;
+const DB_KEY = 'padel-db-v1' + NS;
 const POINT_PRESETS = [16, 21, 24, 32];
 
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -1791,6 +1818,7 @@ window.PadelApp = {
     softRender();
   },
   cloudChanged() {
+    updateGroupBtn();
     if (state.page === 'history' || (state.page === 'tournament' && state.phase === 'setup')) softRender();
     else if (state.page === 'tournament' && state.phase === 'play') {
       const el = document.getElementById('cloudDot'); if (el) el.outerHTML = cloudDotHtml();
@@ -1798,9 +1826,11 @@ window.PadelApp = {
   },
   offerJoin(gid, adminToken) {
     setTimeout(async () => {
-      if (!confirm(`Liitytäänkö porukkaan${adminToken ? ' ylläpitäjänä' : ''}? Tämän puhelimen tallennetut tiedot yhdistetään porukan yhteisiin tietoihin.`)) return;
-      try { await window.PadelCloud.joinGroup(gid, adminToken); state.page = 'history'; state.historyOpen = null; save(); render(); }
-      catch (e) { alert(e.message || 'Liittyminen ei onnistunut.'); }
+      const C = window.PadelCloud;
+      const known = C.groups.find(g => g.id === gid);
+      if (known && known.active && !adminToken) return;
+      if (!known && !confirm(`Liitytäänkö porukkaan${adminToken ? ' ylläpitäjänä' : ''}? ${joinNote()}`)) return;
+      await groupAction(() => C.joinGroup(gid, adminToken), 'history');
     }, 300);
   },
 };
@@ -1836,6 +1866,85 @@ function joinTournament(hid) {
 const liveTournaments = () => db.history.filter(h => !h.finished && h.id !== state.tid &&
   h.updated && Date.now() - new Date(h.updated).getTime() < 12 * 3600 * 1000);
 
+/* ---------- porukat: jokaisella oma näkymä ---------- */
+const joinNote = () => groups.active
+  ? 'Porukka lisätään omaksi näkymäkseen – muiden porukoiden pelit ja tulokset pysyvät erillään.'
+  : 'Tämän puhelimen tallennetut tiedot yhdistetään porukan yhteisiin tietoihin.';
+/* Porukan vaihto ottaa käyttöön toisen tietokannan, joten sivu ladataan uudelleen. */
+async function groupAction(fn, page, okMsg) {
+  try { await fn(); }
+  catch (e) {
+    alert((e && e.message) || 'Toiminto ei onnistunut.');
+    if (!(e && /jäsenenä/.test(e.message))) { render(); return; }
+  }
+  if (okMsg) alert(okMsg);
+  if (page) {
+    try {
+      const k = 'padel-turnaus-v1' + (window.PadelCloud.group ? '@' + window.PadelCloud.group.id : '');
+      const st = JSON.parse(localStorage.getItem(k) || '{}');
+      Object.assign(st, { page, historyOpen: null });
+      localStorage.setItem(k, JSON.stringify(st));
+    } catch (e) { /* */ }
+  }
+  location.reload();
+}
+function createGroupFlow() {
+  const C = window.PadelCloud;
+  const name = (prompt('Porukan nimi (esim. "Tiistain padel-porukka"):', '') || '').trim().slice(0, 40);
+  if (!name) return;
+  const first = !groups.active;
+  groupAction(() => C.createGroup(name), 'history',
+    `Porukka "${name}" luotu${first ? ' ja tämän puhelimen tiedot tallennettu pilveen' : ' omaksi näkymäkseen'}. Kutsu muut "Kutsu porukkaan" -painikkeella.`);
+}
+function joinGroupFlow() {
+  const C = window.PadelCloud;
+  const v = (prompt('Liitä kutsulinkki tai porukkakoodi:', '') || '').trim();
+  if (!v) return;
+  const m = v.match(/liity=([A-Za-z0-9]{20,})(?:&yp=([A-Za-z0-9]{20,}))?/) || v.match(/^()([A-Za-z0-9]{20,})$/);
+  if (!m) { alert('Koodi ei kelpaa. Liitä koko kutsulinkki.'); return; }
+  const gid = m[1] || m[2], token = m[1] ? m[2] : undefined;
+  groupAction(() => C.joinGroup(gid, token), 'history', groups.active ? 'Porukka lisätty. Voit vaihtaa porukoiden välillä yläpalkin porukkapainikkeesta.' : 'Liityit porukkaan. Tämän puhelimen tiedot yhdistettiin porukan tietoihin.');
+}
+function updateGroupBtn() {
+  const b = document.getElementById('groupBtn');
+  if (!b) return;
+  const C = window.PadelCloud;
+  const show = !!(C && C.available && groups.list.length);
+  b.hidden = !show;
+  if (!show) return;
+  const cur = groups.list.find(g => g.id === groups.active);
+  b.textContent = `👥 ${cur ? cur.name : 'Vain tämä laite'} ▾`;
+  b.onclick = openGroupPicker;
+}
+function openGroupPicker() {
+  const C = window.PadelCloud;
+  const list = C ? C.groups : [];
+  picker.innerHTML = `
+  <div class="dlg">
+    <div class="dlg-head">
+      <h2 id="pickerTitle">👥 Porukat</h2>
+      <button class="icon" id="gpClose" aria-label="Sulje">✕</button>
+    </div>
+    <div class="dlg-body">
+      <p class="muted small">Jokaisella porukalla on omat turnauksensa, pelaajansa, tilastonsa ja historiansa.</p>
+      <div class="grow-list">
+        ${list.map(g => `<button data-gsw="${esc(g.id)}" class="${g.active ? 'on' : ''}"><span>👥 ${esc(g.name)}</span>${g.active ? '<span>✓</span>' : ''}</button>`).join('')}
+        <button data-gsw="" class="${groups.active ? '' : 'on'}"><span>📱 Vain tämä laite (ei porukkaa)</span>${groups.active ? '' : '<span>✓</span>'}</button>
+      </div>
+      <div class="btnrow"><button id="gpCreate" class="primary">➕ Luo porukka</button><button id="gpJoin">🔗 Liity porukkaan</button></div>
+    </div>
+  </div>`;
+  if (typeof picker.showModal === 'function') picker.showModal(); else picker.setAttribute('open', '');
+  document.getElementById('gpClose').onclick = closePicker;
+  picker.querySelectorAll('[data-gsw]').forEach(b => b.onclick = () => {
+    const id = b.dataset.gsw || null;
+    if (id === (groups.active || null)) { closePicker(); return; }
+    C.switchTo(id); location.reload();
+  });
+  document.getElementById('gpCreate').onclick = () => { closePicker(); createGroupFlow(); };
+  document.getElementById('gpJoin').onclick = () => { closePicker(); joinGroupFlow(); };
+}
+
 function cloudCardHtml() {
   const C = window.PadelCloud;
   if (!C || !C.available) return '';
@@ -1855,7 +1964,7 @@ function cloudCardHtml() {
     <h2>☁️ Porukka: ${esc(C.group.name)}</h2>
     <p class="small" style="margin:0">${txt}</p>
     <p class="small" style="margin:6px 0 0">${C.isAdmin ? '👑 Olet ylläpitäjä – vain ylläpitäjä voi poistaa valmiita turnauksia ja vakioturnauksia.' : C.hasAdmin ? '👤 Jäsen – voit lisätä ja muokata tietoja. Poistot tekee ylläpitäjä.' : '⚠️ Porukalla ei ole vielä ylläpitäjää, joten kuka tahansa voi poistaa tietoja.'}</p>
-    <div class="btnrow"><button id="cloudInvite" class="primary">📤 Kutsu porukkaan</button><button id="cloudLeave">Poistu</button></div>
+    <div class="btnrow"><button id="cloudInvite" class="primary">📤 Kutsu porukkaan</button><button id="cloudSwitch">👥 Vaihda / lisää porukka</button><button id="cloudLeave">Poistu</button></div>
     ${C.isAdmin && C.adminLink() ? '<div class="btnrow"><button id="cloudAdminLink">🔑 Jaa ylläpito toiselle laitteelle</button></div>' : ''}
     ${!C.isAdmin && !C.hasAdmin ? '<div class="btnrow"><button id="cloudClaim">👑 Ota ylläpito käyttöön</button></div>' : ''}
   </section>`;
@@ -1867,18 +1976,11 @@ function bindCloudCard() {
     render();
   };
   const cc = document.getElementById('cloudCreate');
-  if (cc) cc.onclick = () => {
-    const name = (prompt('Porukan nimi (esim. "Tiistain padel-porukka"):', '') || '').trim().slice(0, 40);
-    if (name) run(() => C.createGroup(name), `Porukka "${name}" luotu ja tämän puhelimen tiedot tallennettu pilveen. Kutsu muut "Kutsu porukkaan" -painikkeella.`);
-  };
+  if (cc) cc.onclick = createGroupFlow;
   const cj = document.getElementById('cloudJoin');
-  if (cj) cj.onclick = () => {
-    const v = (prompt('Liitä kutsulinkki tai porukkakoodi:', '') || '').trim();
-    const m = v.match(/([A-Za-z0-9]{20,})\s*$/);
-    if (!v) return;
-    if (!m) { alert('Koodi ei kelpaa. Liitä koko kutsulinkki.'); return; }
-    run(() => C.joinGroup(m[1]), 'Liityit porukkaan. Tämän puhelimen tiedot yhdistettiin porukan tietoihin.');
-  };
+  if (cj) cj.onclick = joinGroupFlow;
+  const cs = document.getElementById('cloudSwitch');
+  if (cs) cs.onclick = openGroupPicker;
   const ci = document.getElementById('cloudInvite');
   if (ci) ci.onclick = () => openShare('Kutsu porukkaan',
     `🎾 Liity padel-porukkaan "${C.group.name}"!\nAvaa linkki puhelimella, niin näet turnaukset, tilastot ja live-tulokset:\n${C.inviteLink()}`, null, '');
@@ -1893,8 +1995,8 @@ ${C.adminLink()}`, null, '');
   };
   const cl = document.getElementById('cloudLeave');
   if (cl) cl.onclick = () => {
-    if (!confirm('Poistutaanko porukasta? Tiedot jäävät tähän puhelimeen, mutta eivät enää päivity muiden kanssa.')) return;
-    C.leave(); render();
+    if (!confirm(`Poistutaanko porukasta "${C.group.name}"? Porukan tiedot poistetaan tästä puhelimesta, mutta ne säilyvät pilvessä muille. Pääset takaisin kutsulinkillä.`)) return;
+    C.leave(); location.reload();
   };
 }
 
