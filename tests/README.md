@@ -2,7 +2,7 @@
 
 | Testi | Mitä | Aja |
 |---|---|---|
-| Yksikkötestit (`tests/unit/`) | Tennispisteiden laskenta (`tennis.js`), millisekunneissa | repon juuressa `npm test` |
+| Yksikkötestit (`tests/unit/`) | Tennispisteet (`tennis.js`), sarjataulukko, sijoitukset ja ranking (`stats.js`), alle sekunnissa | repon juuressa `npm test` |
 | Mutaatiotestaus (Stryker) | Kuinka hyvin yksikkötestit huomaavat virheitä | repon juuressa `npm run test:mutation` |
 | Pilvitesti (`tests/cloud.test.js`) | Porukat ja synkronointi selaimella Firebase-emulaattoria vastaan | `tests`-kansiossa `npm test` |
 
@@ -10,21 +10,28 @@ Yksikkö- ja mutaatiotestit tarvitsevat vain Node.js 20+:n. Asenna ensin repon j
 
 ## Mutaatiotestaus
 
-Stryker tekee `tennis.js`:ään pieniä tahallisia virheitä (mutantteja), esim. `>=` → `>` tai `&&` → `||`,
-ja ajaa yksikkötestit jokaista vastaan. Jos testit huomaavat virheen, mutantti "kuolee". Jos eivät,
-se "selviää" – silloin kyseistä kohtaa ei testata kunnolla, tai muutos ei vaikuta toimintaan.
+Stryker tekee `tennis.js`:ään ja `stats.js`:ään pieniä tahallisia virheitä (mutantteja), esim. `>=` → `>`
+tai `&&` → `||`, ja ajaa yksikkötestit jokaista vastaan. Jos testit huomaavat virheen, mutantti "kuolee".
+Jos eivät, se "selviää" – silloin kyseistä kohtaa ei testata kunnolla, tai muutos ei vaikuta toimintaan.
 
-Ajo kestää alle minuutin. Raportti: `reports/mutation/mutation.html` (selvinneet mutantit koodirivien kohdalla).
+Ajo kestää noin puolitoista minuuttia. Raportti: `reports/mutation/mutation.html` (selvinneet mutantit koodirivien kohdalla).
 
-Tilanne pilotin jälkeen: **94 %** (382 kuollut + 4 aikakatkaisua / 410). Kaikki 24 selvinnyttä mutanttia on
-todettu ekvivalenteiksi eli toimintaan vaikuttamattomiksi vertaamalla niitä alkuperäiseen koodiin kaikilla
-erätulosyhdistelmillä ja satunnaisilla pistelokeilla. Ne kertovat päällekkäisestä koodista:
+| Tiedosto | Pistemäärä | Selvinneet |
+|---|---|---|
+| `tennis.js` (tennispisteet) | 94 % | 26, kaikki ekvivalentteja |
+| `stats.js` (sarjataulukko, sijat, ranking) | 99 % | 3, kaikki ekvivalentteja |
+
+Ekvivalentti mutantti ei muuta toimintaa, joten mikään testi ei voi huomata sitä. Selvinneet on todettu
+ekvivalenteiksi vertaamalla niitä alkuperäiseen koodiin kaikilla erätulosyhdistelmillä, satunnaisilla
+pistelokeilla ja satunnaisilla turnaushistorioilla. Ne kertovat päällekkäisestä koodista:
 
 - `tennisReplay`: alkuarvot asetetaan kahdesti (rivit 16–18), ja supertiebreakin oma haara (rivi 29)
   tuottaa saman tuloksen kuin tavallinen tiebreak-haara.
 - `setsToLog`: erävertailu ja pistelokin pituuden tarkistus (rivit 83–88) hylkäävät osin samat tapaukset.
+- `tennisMatchText`: lopetusmerkintä ei vaikuta tulostekstiin, vain voittajaan.
+- `stats.js`: `better`-funktion silmukan raja ja vertailu sekä `matchResult`-funktion nollalla jakamisen suoja.
 
-Kun lisäät `tennis.js`:ään toimintoja, aja mutaatiotestaus ja käy uudet selvinneet mutantit läpi.
+Kun lisäät näihin tiedostoihin toimintoja, aja mutaatiotestaus ja käy uudet selvinneet mutantit läpi.
 
 Huom: Strykerin tekstiraportti ei näytä sulkeita. Esim. `a || b && c` voi tarkoittaa `(a || b) && c`.
 

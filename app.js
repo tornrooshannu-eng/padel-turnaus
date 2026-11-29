@@ -142,8 +142,6 @@ function syncHistory() {
 /* ---------- apufunktiot ---------- */
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const same = (a, b) => a.toLocaleLowerCase('fi') === b.toLocaleLowerCase('fi');
-const byName = (a, b) => a.localeCompare(b, 'fi');
-const nameIn = (players, id) => (players.find(p => p.id === id) || { name: '?' }).name;
 const nameOf = id => nameIn(state.players, id);
 function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) {
@@ -181,8 +179,6 @@ function setMatchLog(m, log, T = state) {
 }
 /* Ottelun voittaja. Kesken lopetettu ottelu (m.end) ratkeaa johtotilanteen mukaan: erät, pelit, pisteet. w = null: tasan. */
 function tennisOutcome(m, T = state) { return tennisResult(m.log, !!m.end, tcfg(T)); }
-// Tulos tekstinä, kesken lopetetussa ottelussa myös kesken jäänyt erä ja merkintä
-const tennisMatchText = (m, T, flip) => { const { r } = tennisOutcome(m, T); return tennisScoreText({ sets: shownSets(r) }, flip) + (m.end && !r.winner ? ' (lopetettu)' : ''); };
 // Voittaja kaikille pelimuodoille: 'a', 'b' tai null
 function matchWinner(m, T = state) {
   if (!isScored(m, T)) return null;
@@ -193,51 +189,11 @@ const copyMatch = m => { const o = { court: m.court, a: m.a, b: m.b, sa: m.sa, s
 const copyRounds = rounds => (rounds || []).map(r => ({ matches: r.matches.map(copyMatch), byes: r.byes || [] }));
 
 /* T = turnaus (nykyinen state tai historiamerkintä): { format, points, tennis, players, rounds } */
-function isScored(m, T = state) {
-  if (isTennis(T)) return Number.isInteger(m.sa) && Number.isInteger(m.sb) && (m.sa !== m.sb || !!m.end);
-  return Number.isInteger(m.sa) && Number.isInteger(m.sb) && m.sa >= 0 && m.sb >= 0 && m.sa + m.sb === T.points;
-}
 const roundComplete = (r, T = state) => r.matches.every(m => isScored(m, T));
 const finished = () => state.rounds.length >= state.roundsTarget && state.rounds.every(r => roundComplete(r));
 const hasAnyScore = m => Number.isInteger(m.sa) || !!m.log;
 
-/* ---------- sarjataulukko ----------
-   Pisteturnaus: pisteet, voitot, piste-ero. Tennis: voitot, erä-ero, peliero (pts = voitetut pelit). */
-function computeStandings(T) {
-  const ten = isTennis(T), cfg = ten ? tcfg(T) : null;
-  const s = new Map();
-  for (const p of T.players) s.set(p.id, { id: p.id, name: p.name, pts: 0, against: 0, played: 0, w: 0, d: 0, l: 0, byes: 0, setsW: 0, setsL: 0 });
-  for (const r of T.rounds) {
-    for (const id of r.byes) if (s.has(id)) s.get(id).byes++;
-    for (const m of r.matches) {
-      if (!isScored(m, T)) continue;
-      let A = m.sa, B = m.sb, cmp = A - B;
-      if (ten) { const o = tennisOutcome(m, T); [A, B] = o.r.games; cmp = o.w === 'a' ? 1 : o.w === 'b' ? -1 : 0; }
-      const add = (ids, own, opp, sOwn, sOpp, c) => ids.forEach(id => {
-        const x = s.get(id); if (!x) return;
-        x.pts += own; x.against += opp; x.played++;
-        if (ten) { x.setsW += sOwn; x.setsL += sOpp; }
-        if (c > 0) x.w++; else if (c < 0) x.l++; else x.d++;
-      });
-      add(m.a, A, B, m.sa, m.sb, cmp);
-      add(m.b, B, A, m.sb, m.sa, -cmp);
-    }
-  }
-  const diff = x => x.pts - x.against;
-  return [...s.values()].sort(ten
-    ? (x, y) => y.w - x.w || (y.setsW - y.setsL) - (x.setsW - x.setsL) || diff(y) - diff(x) || byName(x.name, y.name)
-    : (x, y) => y.pts - x.pts || y.w - x.w || diff(y) - diff(x) || byName(x.name, y.name));
-}
 const standings = () => computeStandings(state);
-// Pelaajan tulos lyhyesti: "24 p" tai tenniksessä "2/3 V"
-// Sijoitukset: yhdessä ottelussa voittajapari jakaa 1. sijan ja häviäjät 3. sijan, muuten järjestysnumero
-// Kiinteillä pareilla (tennisottelu / loppuottelu) tasatulokset jakavat sijan: 1 + paremmin sijoittuneiden määrä.
-const fixedT = T => isTennis(T) && T.tennisMode === 'fixed';
-const tkey = x => [x.w, x.setsW - x.setsL, x.pts - x.against];
-const better = (x, y) => { const a = tkey(x), b = tkey(y); for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
-const placeOf = (T, rows, i) => fixedT(T) ? 1 + rows.filter(r => better(r, rows[i])).length : i + 1;
-const winnerName = (T, rows) => fixedT(T) ? rows.filter((r, i) => placeOf(T, rows, i) === 1).map(r => r.name).join(" & ") : rows[0].name;
-const scoreLabel = (T, row) => isTennis(T) ? `${row.w}/${row.played} V` : `${row.pts} p`;
 
 /* ---------- taukojen valinta ---------- */
 function pickByes(count, order, rounds = state.rounds) {
@@ -760,7 +716,7 @@ function matchesHtml() {
   const ten = isTennis(state);
   const matches = r.matches.map((m, mi) => {
     if (ten) return tennisMatchHtml(m, mi);
-    const scored = isScored(m);
+    const scored = isScored(m, state);
     const val = v => Number.isInteger(v) ? v : '';
     return `
     <div class="match">
@@ -872,7 +828,7 @@ function bindMatches() {
   // tennis: piste, peru, erätulokset käsin
   app.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => {
     const r = cur(); if (!r) return;
-    const m = r.matches[+b.dataset.tp]; if (!m || isScored(m)) return;
+    const m = r.matches[+b.dataset.tp]; if (!m || isScored(m, state)) return;
     setMatchLog(m, (m.log || '') + b.dataset.side);
     save(); render();
     if (navigator.vibrate) try { navigator.vibrate(15); } catch (e) { /* */ }
@@ -949,7 +905,7 @@ function tennisSetsHtml(m, mi) {
   const names = ids => ids.map(id => esc(nameOf(id))).join(' &amp; ');
   const win = r.winner || (ended ? w : null);
   return `
-    <div class="match tmatch" data-scored="${isScored(m) ? 1 : 0}">
+    <div class="match tmatch" data-scored="${isScored(m, state) ? 1 : 0}">
       ${activeCourts() > 1 ? `<div class="court">Kenttä ${m.court}</div>` : ''}
       <table class="setgrid">
         <thead><tr><th></th>${Array.from({ length: cfg.sets }, (_, i) => `<th>${stbCol(i) ? 'STB' : 'Erä ' + (i + 1)}</th>`).join('')}</tr></thead>
@@ -991,7 +947,7 @@ function bindSetInputs(cur) {
     inp.addEventListener('change', () => {
       const r = cur(); const m = r && r.matches[mi]; if (!m) return;
       const box = inp.closest('.tmatch');
-      if (String(isScored(m) ? 1 : 0) !== box.dataset.scored) render();
+      if (String(isScored(m, state) ? 1 : 0) !== box.dataset.scored) render();
     });
   });
 }
@@ -1178,7 +1134,7 @@ function openSwapDialog() {
   const r = state.rounds[state.rounds.length - 1], m = r && r.matches[0];
   if (!m || state.players.length !== 4) return;
   const ids = state.players.map(p => p.id);
-  const done = isScored(m), started = !!m.log;
+  const done = isScored(m, state), started = !!m.log;
   const key = (a, b) => [a, b].map(t => [...t].sort((x, y) => x - y).join('-')).sort().join('|');
   const cur = key(m.a, m.b);
   const opts = PAIRINGS.map(P => ({ a: [ids[P[0]], ids[P[1]]], b: [ids[P[2]], ids[P[3]]] }));
@@ -1212,7 +1168,7 @@ function openSwapDialog() {
     const last = state.rounds[state.rounds.length - 1].matches[0];
     if (!last.log) { last.a = o.a; last.b = o.b; }
     else {
-      if (!isScored(last)) { last.end = true; setMatchLog(last, last.log); }
+      if (!isScored(last, state)) { last.end = true; setMatchLog(last, last.log); }
       state.rounds.push({ matches: [{ court: 1, a: o.a, b: o.b, sa: null, sb: null }], byes: [] });
     }
     state.roundsTarget = state.rounds.length;
@@ -1228,8 +1184,8 @@ function stopTournament() {
   const what = fx ? (state.finalOf ? 'loppuottelu' : 'ottelu') : 'turnaus';
   if (!confirm(`Lopetetaanko ${what} tähän?\n\nKesken oleva ottelu tallentuu nykyisellä tilanteella: johdossa oleva joukkue (erät, sitten pelit) saa voiton. Pelaamattomat ottelut poistetaan. Tulokset jäävät historiaan.`)) return;
   state.rounds.forEach(r => {
-    r.matches = r.matches.filter(m => isScored(m) || m.log);
-    r.matches.forEach(m => { if (!isScored(m)) { m.end = true; setMatchLog(m, m.log); } });
+    r.matches = r.matches.filter(m => isScored(m, state) || m.log);
+    r.matches.forEach(m => { if (!isScored(m, state)) { m.end = true; setMatchLog(m, m.log); } });
   });
   state.rounds = state.rounds.filter(r => r.matches.length);
   if (!state.rounds.length) {
@@ -1256,7 +1212,7 @@ function refreshRoundStatus(r, ri) {
   r.matches.forEach((m, mi) => {
     const a = app.querySelector(`input[data-m="${mi}"][data-side="a"]`);
     const b = app.querySelector(`input[data-m="${mi}"][data-side="b"]`);
-    const s = isScored(m);
+    const s = isScored(m, state);
     if (a) a.parentElement.classList.toggle('win', s && m.sa > m.sb);
     if (b) b.parentElement.classList.toggle('win', s && m.sb > m.sa);
   });
@@ -1988,56 +1944,14 @@ function bindInstallCard() {
 }
 
 /* ---------- pelaajatilastot, ranking (Elo) ja kauden pistepörssi ---------- */
-const nameKey = n => String(n).toLocaleLowerCase('fi');
-const RATING_START = 1000, RATING_K = 40;
+// nameKey, RATING_START/K, matchResult ja rateTours: stats.js
 const SEASON_POINTS = [10, 8, 6, 5, 4, 3, 2]; // sijat 1–7, muut 1 piste
 const seasonPointsFor = place => SEASON_POINTS[place - 1] || 1;
 const finishedTours = () => db.history.filter(h => h.finished).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
 // Turnaustason tilastot (sijoitukset, turnausvoitot): loppuottelut eivät ole erillisiä turnauksia
 const mainTours = () => finishedTours().filter(h => !h.finalOf);
+const computeRatings = () => rateTours(finishedTours());   // laskenta stats.js:ssä
 
-/* Ottelun tulos yhtenäisessä muodossa kaikille pistelaskuille:
-   aw/bw = voittiko joukkue, share = A:n "tulososuus" rankingiin (0–1), margin = voiton selvyys (0–1),
-   own/opp = pisteet (vain pisteturnauksissa), txt(flip) = tulos tekstinä. */
-function matchResult(m, h) {
-  if (!isScored(m, h)) return null;
-  if (isTennis(h)) {
-    const { r, w } = tennisOutcome(m, h);
-    const [ga, gb] = r.games, aw = w === 'a', bw = w === 'b';
-    const margin = w ? Math.max(0, ga + gb ? (aw ? ga - gb : gb - ga) / (ga + gb) : 0) : 0;
-    const ws = 0.6 + 0.4 * margin; // voittaja saa aina yli puolet, selvä voitto enemmän
-    return { aw, bw, share: w ? (aw ? ws : 1 - ws) : 0.5, margin, tennis: true, txt: flip => tennisMatchText(m, h, flip) };
-  }
-  if (m.sa + m.sb === 0) return null;
-  return { aw: m.sa > m.sb, bw: m.sb > m.sa, share: m.sa / (m.sa + m.sb), margin: Math.abs(m.sa - m.sb) / h.points,
-    own: m.sa, opp: m.sb, txt: flip => flip ? `${m.sb}–${m.sa}` : `${m.sa}–${m.sb}` };
-}
-
-/* Elo-tyyppinen ranking otteluista: joukkueen vahvuus = pelaajien keskiarvo,
-   tulos = pisteosuus (esim. 15–9 → 0,625), joten myös voiton marginaali vaikuttaa. */
-function computeRatings() {
-  const P = new Map(); // key -> { name, r, games, hist: [{date, r}] }
-  const get = (players, id) => {
-    const name = nameIn(players, id), key = nameKey(name);
-    if (!P.has(key)) P.set(key, { key, name, r: RATING_START, games: 0, hist: [] });
-    return P.get(key);
-  };
-  for (const h of finishedTours()) {
-    const touched = new Set();
-    for (const r of h.rounds) for (const m of r.matches) {
-      const res = matchResult(m, h);
-      if (!res) continue;
-      const A = m.a.map(id => get(h.players, id)), B = m.b.map(id => get(h.players, id));
-      const ra = (A[0].r + A[1].r) / 2, rb = (B[0].r + B[1].r) / 2;
-      const exp = 1 / (1 + Math.pow(10, (rb - ra) / 400));
-      const delta = RATING_K * (res.share - exp);
-      A.forEach(p => { p.r += delta; p.games++; touched.add(p); });
-      B.forEach(p => { p.r -= delta; p.games++; touched.add(p); });
-    }
-    touched.forEach(p => p.hist.push({ date: h.date, r: p.r, tid: h.id }));
-  }
-  return P;
-}
 const ratingOf = (ratings, name) => { const p = ratings.get(nameKey(name)); return p ? p.r : RATING_START; };
 
 function playerStats(key, seriesId) {
