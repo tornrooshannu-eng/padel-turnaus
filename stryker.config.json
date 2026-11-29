@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
   "_comment": "Mutaatiotestaus: npm run test:mutation. Raportti: reports/mutation/mutation.html",
-  "mutate": ["tennis.js"],
+  "mutate": ["tennis.js", "stats.js"],
   "testRunner": "command",
   "commandRunner": { "command": "npm test" },
   "reporters": ["clear-text", "progress", "html"],

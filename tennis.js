@@ -96,7 +96,11 @@ function tennisResult(log, end, cfg) {
   return { r, w: d > 0 ? 'a' : d < 0 ? 'b' : null };
 }
 
+// Tulos tekstinä, kesken lopetetussa ottelussa myös kesken jäänyt erä ja merkintä
+/* T = ottelun turnaus (asetukset) */
+const tennisMatchText = (m, T, flip) => { const { r } = tennisResult(m.log, !!m.end, tcfg(T)); return tennisScoreText({ sets: shownSets(r) }, flip) + (m.end && !r.winner ? ' (lopetettu)' : ''); };
+
 // Stryker disable next-line all: Node-vienti, selaimessa ei käytössä
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { TENNIS_DEFAULT, isTennis, tcfg, tennisReplay, tennisPointLabels, setText, tennisScoreText, shownSets, setsToLog, tennisResult };
+  module.exports = { TENNIS_DEFAULT, isTennis, tcfg, tennisReplay, tennisPointLabels, setText, tennisScoreText, shownSets, setsToLog, tennisResult, tennisMatchText };
 }
