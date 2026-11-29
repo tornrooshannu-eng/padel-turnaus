@@ -222,3 +222,12 @@ test('Americano-ohjelma: laatu ei heikkene (7 ja 9 pelaajaa, 10 arvontaa)', () =
     assert.ok(opp <= maxOpp, `n=${n}: vastustajien toistot ${opp} > ${maxOpp}`);
   }
 });
+
+test('Americano-ohjelma: haku ei lopu ennen kuin kaikki parit on saatu mukaan', () => {
+  // 7 pelaajaa: täydellistä ohjelmaa (kaikki parit + tasaiset vastustajat) ei löydy → koko hakuaika käytetään joka arvonnalla
+  for (let seed = 1; seed <= 8; seed++) {
+    let calls = 0;
+    O.americanoSchedule(ids(7), 11, { budgetMs: 20, now: () => ++calls, rnd: lcg(seed) });
+    assert.ok(calls >= 20, `seed ${seed}: haku lopetettiin ${calls} ms:n jälkeen`);
+  }
+});
