@@ -8,6 +8,21 @@
 
 Yksikkö- ja mutaatiotestit tarvitsevat vain Node.js 20+:n. Asenna ensin repon juuressa `npm install`.
 
+## Milloin mitäkin ajetaan
+
+| Muutos | Aja |
+|---|---|
+| Mikä tahansa muutos | `npm test` (yksikkötestit, noin sekunti) |
+| Tennispisteiden laskenta (`tennis.js`) | lisäksi `npm run test:mutation:tennis` (noin 3–4 minuuttia) |
+| Sarjataulukko, sijat tai ranking (`stats.js`) | lisäksi `npm run test:mutation:stats` (noin 2 minuuttia) |
+| Otteluohjelmat (`schedule.js`) | lisäksi `npm run test:mutation:schedule` (noin 10 minuuttia) |
+| Porukat, pilvitallennus tai synkronointi (`cloud.js`, porukkakoodi `app.js`:ssä) | lisäksi pilvitesti (`tests`-kansiossa `npm test`) |
+| Pelkkä käyttöliittymä tai ulkoasu | `npm test` riittää |
+
+Mutaatiotestausta ei tarvitse ajaa jokaisen muutoksen yhteydessä: se mittaa testien laatua, ei koodin
+toimintaa. Aja se, kun muutat laskentalogiikkaa, ja vain muuttuneelle tiedostolle. Käy uudet selvinneet
+mutantit läpi ja lisää testi, jos mutantti paljastaa oikean aukon. Kaikki kolme kerralla: `npm run test:mutation`.
+
 ## Mutaatiotestaus
 
 Stryker tekee `tennis.js`:ään, `stats.js`:ään ja `schedule.js`:ään pieniä tahallisia virheitä (mutantteja), esim. `>=` → `>`
