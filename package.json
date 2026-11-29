@@ -1,0 +1,12 @@
+{
+  "name": "padel-turnaus",
+  "private": true,
+  "description": "Kehitystyökalut: yksikkö- ja mutaatiotestit. Sovellus itse on pelkkiä staattisia tiedostoja eikä tarvitse näitä.",
+  "scripts": {
+    "test": "node --test \"tests/unit/**/*.test.js\"",
+    "test:mutation": "stryker run"
+  },
+  "devDependencies": {
+    "@stryker-mutator/core": "^10.1.1"
+  }
+}
