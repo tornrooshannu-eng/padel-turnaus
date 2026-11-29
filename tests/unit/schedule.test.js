@@ -189,8 +189,36 @@ test('Mexicano: tauolle taulukon alapäästä, vähiten taukoja pitäneet ensin'
   assert.deepEqual(r.matches[0].a, [5, 2]);
   r = O.mexicanoRound(ids(5), [{ matches: [], byes: [1] }], order);
   assert.deepEqual(r.byes, [2], 'jo tauolla ollut ohitetaan');
+  assert.deepEqual([r.matches[0].a, r.matches[0].b], [[5, 1], [4, 3]], 'tauolla oleva ei ole kentällä');
   r = O.mexicanoRound(ids(6), [], [6, 5, 4, 3, 2, 1]);
   assert.deepEqual(r.byes.sort(), [1, 2]);
   assert.deepEqual(r.matches[0].a, [6, 3]);
   assert.deepEqual(r.matches[0].b, [5, 4]);
+});
+
+/* ---------- kolmas kierros ---------- */
+test('sekoitus: Fisher–Yates käyttää täsmälleen n−1 satunnaislukua', () => {
+  let calls = 0; const r = lcg(3); const counting = () => { calls++; return r(); };
+  O.shuffle([1, 2, 3, 4, 5], counting);
+  assert.equal(calls, 4);
+});
+
+test('Americano-ohjelma: oletuskello on oikea kello (hakuaika käytetään)', () => {
+  const t = Date.now();
+  O.americanoSchedule(ids(7), 11, { budgetMs: 40, rnd: lcg(1) });   // 7 pelaajaa: täydellistä ei löydy → koko hakuaika
+  assert.ok(Date.now() - t >= 30, `haku kesti vain ${Date.now() - t} ms`);
+});
+
+/* Laadun regressiotesti: kiinteillä arvonnoilla parien kattavuus ja vastustajien tasaisuus
+   eivät saa heiketä nykyisestä. Jos algoritmia tarkoituksella parannetaan, päivitä rajat. */
+test('Americano-ohjelma: laatu ei heikkene (7 ja 9 pelaajaa, 10 arvontaa)', () => {
+  for (const [n, minPairs, maxOpp] of [[7, 205, 38], [9, 360, 30]]) {
+    let pairs = 0, opp = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const s = O.americanoSchedule(ids(n), O.roundsFor(n), { budgetMs: 20, now: clock(), rnd: lcg(seed) });
+      const pc = O.pairCounts(s); pairs += pc.partner.size; opp += Math.max(...pc.opp.values());
+    }
+    assert.ok(pairs >= minPairs, `n=${n}: eri pareja ${pairs} < ${minPairs}`);
+    assert.ok(opp <= maxOpp, `n=${n}: vastustajien toistot ${opp} > ${maxOpp}`);
+  }
 });
