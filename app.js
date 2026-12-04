@@ -143,13 +143,6 @@ function syncHistory() {
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const same = (a, b) => a.toLocaleLowerCase('fi') === b.toLocaleLowerCase('fi');
 const nameOf = id => nameIn(state.players, id);
-function shuffle(a) {
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
 function fmtDate(iso) {
   if (!iso) return '';
   const d = new Date(iso);
@@ -160,13 +153,7 @@ function rememberPlayer(name) {
   if (!db.players.some(n => same(n, name))) db.players.push(name);
 }
 
-/* Kentät: 4 pelaajaa per kenttä. Kierrokset: niin monta, että jokainen ehtii pelata
-   jokaisen kanssa parina (parien määrä / pareja per kierros, pyöristettynä ylös). */
-const courtsFor = n => Math.floor(n / 4);
-function roundsFor(n) {
-  const c = courtsFor(n);
-  return c ? Math.ceil((n * (n - 1) / 2) / (2 * c)) : 0;
-}
+// courtsFor, roundsFor, shuffle ja otteluohjelmat: schedule.js
 const activeCourts = () => courtsFor(state.players.length);
 
 /* ---------- tennispisteet: laskenta tiedostossa tennis.js; tässä tilaan sidotut apufunktiot ---------- */
@@ -195,101 +182,8 @@ const hasAnyScore = m => Number.isInteger(m.sa) || !!m.log;
 
 const standings = () => computeStandings(state);
 
-/* ---------- taukojen valinta ---------- */
-function pickByes(count, order, rounds = state.rounds) {
-  // order = pelaajat etusijajärjestyksessä (tasatilanteessa). Tauolle ne, joilla vähiten taukoja.
-  if (count <= 0) return [];
-  const byeCount = new Map(state.players.map(p => [p.id, 0]));
-  const lastBye = new Map();
-  rounds.forEach((r, i) => r.byes.forEach(id => { byeCount.set(id, (byeCount.get(id) || 0) + 1); lastBye.set(id, i); }));
-  const idx = new Map(order.map((id, i) => [id, i]));
-  const sorted = [...order].sort((a, b) =>
-    byeCount.get(a) - byeCount.get(b) ||
-    (lastBye.has(a) ? lastBye.get(a) : -1) - (lastBye.has(b) ? lastBye.get(b) : -1) ||
-    idx.get(a) - idx.get(b));
-  return sorted.slice(0, count);
-}
-
-/* ---------- Americano: mahdollisimman tasainen kumppani/vastustajajako ---------- */
-function pairCounts(rounds = state.rounds) {
-  const partner = new Map(), opp = new Map();
-  const k = (a, b) => a < b ? a + '-' + b : b + '-' + a;
-  const inc = (map, a, b) => map.set(k(a, b), (map.get(k(a, b)) || 0) + 1);
-  for (const r of rounds) for (const m of r.matches) {
-    inc(partner, m.a[0], m.a[1]); inc(partner, m.b[0], m.b[1]);
-    for (const x of m.a) for (const y of m.b) inc(opp, x, y);
-  }
-  return { partner, opp, k };
-}
-
-function americanoRound(rounds = state.rounds, restarts = 60) {
-  const courts = activeCourts();
-  const ids = state.players.map(p => p.id);
-  const { partner, opp, k } = pairCounts(rounds);
-  const pc = (a, b) => partner.get(k(a, b)) || 0;
-  const oc = (a, b) => opp.get(k(a, b)) || 0;
-  // Tauolle: vähiten taukoja; tasatilanteessa mieluiten ne, joilla on vähiten uusia pareja jäljellä
-  const unmet = id => ids.filter(o => o !== id && pc(id, o) === 0).length;
-  const byes = pickByes(ids.length - courts * 4, shuffle([...ids]).sort((a, b) => unmet(a) - unmet(b)), rounds);
-  const active = ids.filter(id => !byes.includes(id));
-  // järjestys: [a0,a1,b0,b1, a0,a1,b0,b1, ...]
-  const cost = arr => {
-    let c = 0;
-    for (let i = 0; i < arr.length; i += 4) {
-      const [a0, a1, b0, b1] = arr.slice(i, i + 4);
-      const p1 = pc(a0, a1), p2 = pc(b0, b1);
-      c += 1000 * (p1 * p1 + p2 * p2);
-      for (const x of [a0, a1]) for (const y of [b0, b1]) { const o = oc(x, y); c += 10 * o * o; }
-    }
-    return c;
-  };
-  let best = null, bestCost = Infinity;
-  for (let t = 0; t < restarts && bestCost > 0; t++) {
-    const arr = shuffle([...active]);
-    let c = cost(arr), improved = true;
-    while (improved) {
-      improved = false;
-      for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) {
-        if ((i >> 2) === (j >> 2) && ((i & 2) === (j & 2))) continue; // sama joukkue: ei muutosta
-        [arr[i], arr[j]] = [arr[j], arr[i]];
-        const nc = cost(arr);
-        if (nc < c) { c = nc; improved = true; } else { [arr[i], arr[j]] = [arr[j], arr[i]]; }
-      }
-    }
-    if (c < bestCost) { bestCost = c; best = [...arr]; }
-  }
-  const matches = [];
-  for (let i = 0; i < courts; i++) {
-    const g = best.slice(i * 4, i * 4 + 4);
-    matches.push({ court: i + 1, a: [g[0], g[1]], b: [g[2], g[3]], sa: null, sb: null });
-  }
-  return { matches, byes };
-}
-
-/* Koko Americano-ohjelma etukäteen: useita yrityksiä, paras talteen.
-   Tavoite: jokainen pelaa jokaisen kanssa parina, tauot tasan, vastustajat tasaisesti. */
-function americanoSchedule(R, budgetMs = 1500) {
-  const n = state.players.length, allPairs = n * (n - 1) / 2;
-  const t0 = performance.now();
-  let best = null, bestScore = -Infinity;
-  for (let attempt = 0; attempt === 0 || performance.now() - t0 < budgetMs; attempt++) {
-    const rounds = [];
-    for (let r = 0; r < R; r++) rounds.push(americanoRound(rounds, 12));
-    const { partner, opp } = pairCounts(rounds);
-    const b = new Map(state.players.map(p => [p.id, 0]));
-    rounds.forEach(r => r.byes.forEach(id => b.set(id, b.get(id) + 1)));
-    const byeSpread = Math.max(...b.values()) - Math.min(...b.values());
-    const oppMax = Math.max(0, ...opp.values());
-    const score = partner.size * 1000 - byeSpread * 100 - oppMax;
-    if (score > bestScore) { bestScore = score; best = rounds; }
-    if (partner.size === Math.min(allPairs, R * activeCourts() * 2) && byeSpread <= 1 && oppMax <= 2) break;
-  }
-  return best;
-}
-
-/* ---------- Mexicano: 1. kierros satunnainen, sitten sarjataulukon mukaan 1+4 vs 2+3 ---------- */
-function mexicanoRound() {
-  const courts = activeCourts();
+/* Mexicanon seuraava kierros: järjestys sarjataulukosta (1. kierros arvonta tai ranking), kentät ja tauot schedule.js:ssä */
+function nextMexicanoRound() {
   let order;
   if (state.rounds.length) order = standings().map(x => x.id);
   else if (state.seed === 'rating') {
@@ -297,22 +191,14 @@ function mexicanoRound() {
     const ratings = computeRatings();
     order = shuffle(state.players.map(p => p.id)).sort((a, b) => ratingOf(ratings, nameOf(b)) - ratingOf(ratings, nameOf(a)));
   } else order = shuffle(state.players.map(p => p.id));
-  // Tasatilanteessa tauolle mieluummin taulukon alapäästä (käännetty järjestys)
-  const byes = pickByes(state.players.length - courts * 4, [...order].reverse());
-  const active = order.filter(id => !byes.includes(id));
-  const matches = [];
-  for (let i = 0; i < courts; i++) {
-    const [p1, p2, p3, p4] = active.slice(i * 4, i * 4 + 4);
-    matches.push({ court: i + 1, a: [p1, p4], b: [p2, p3], sa: null, sb: null });
-  }
-  return { matches, byes };
+  return mexicanoRound(state.players.map(p => p.id), state.rounds, order);
 }
 
 function addRound() {
   let r;
-  if (state.format === 'mexicano') r = mexicanoRound();
+  if (state.format === 'mexicano') r = nextMexicanoRound();
   else if (state.schedule && state.schedule[state.rounds.length]) r = JSON.parse(JSON.stringify(state.schedule[state.rounds.length]));
-  else r = americanoRound(); // lisäkierros valmiin ohjelman jälkeen
+  else r = americanoRound(state.players.map(p => p.id), state.rounds); // lisäkierros valmiin ohjelman jälkeen
   state.rounds.push(r);
   state.shownRound = state.rounds.length - 1;
   state.view = 'matches';
@@ -541,7 +427,7 @@ function startTournament() {
   if (fixed) {
     const p = (PAIRINGS[state.pairing] || PAIRINGS[0]).map(i => state.players[i].id);
     state.schedule = [{ matches: [{ court: 1, a: [p[0], p[1]], b: [p[2], p[3]], sa: null, sb: null }], byes: [] }];
-  } else state.schedule = state.format === 'mexicano' ? null : americanoSchedule(state.roundsTarget);
+  } else state.schedule = state.format === 'mexicano' ? null : americanoSchedule(state.players.map(p => p.id), state.roundsTarget);
   addRound();
 }
 

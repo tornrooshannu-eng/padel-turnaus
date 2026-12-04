@@ -4,7 +4,10 @@
   "description": "Kehitystyökalut: yksikkö- ja mutaatiotestit. Sovellus itse on pelkkiä staattisia tiedostoja eikä tarvitse näitä.",
   "scripts": {
     "test": "node --test \"tests/unit/**/*.test.js\"",
-    "test:mutation": "stryker run"
+    "test:mutation": "stryker run",
+    "test:mutation:tennis": "stryker run --mutate tennis.js",
+    "test:mutation:stats": "stryker run --mutate stats.js",
+    "test:mutation:schedule": "stryker run --mutate schedule.js"
   },
   "devDependencies": {
     "@stryker-mutator/core": "^10.1.1"
