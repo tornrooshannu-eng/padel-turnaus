@@ -693,7 +693,9 @@ function renderPlay() {
     ? matchesHtml()
     : tableHtml(state, Math.max(state.roundsTarget, state.rounds.length));
   app.innerHTML = tabs + body + `
-    <div class="actions"><button id="resetBtn" class="danger">Uusi turnaus</button></div>`;
+    <div class="actions">${state.view === 'table' ? `<button id="backMatchesBtn">← Takaisin ${finished() ? 'tulosnäkymään' : 'otteluihin'}</button>` : ''}<button id="resetBtn" class="danger">Uusi turnaus</button></div>`;
+  const bmb = document.getElementById('backMatchesBtn');
+  if (bmb) bmb.onclick = () => { state.view = 'matches'; state.shownRound = state.rounds.length - 1; save(); render(); window.scrollTo(0, 0); };
 
   app.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { state.view = b.dataset.view; save(); render(); window.scrollTo(0, 0); });
   document.getElementById('resetBtn').onclick = () => {
@@ -705,6 +707,18 @@ function renderPlay() {
     save(); render(); window.scrollTo(0, 0);
   };
   if (state.view === 'matches') bindMatches();
+}
+
+/* Koko lopputulos tiiviinä listana (turnauksen päättymisnäkymä). */
+function rankListHtml(T, rows) {
+  const ten = isTennis(T);
+  return `<ol class="ranklist">${rows.map((r, i) => {
+    const pl = placeOf(T, rows, i);
+    return `<li><span class="rank ${pl <= 3 && r.played ? 'r' + pl : ''}">${pl}</span>
+      <span class="rl-name">${esc(r.name)}</span>
+      <span class="rl-sub muted small">${r.w}/${r.played} V</span>
+      <span class="rl-pts">${ten ? `${r.w} V` : `${r.pts} p`}</span></li>`;
+  }).join('')}</ol>`;
 }
 
 function matchesHtml() {
@@ -750,14 +764,17 @@ function matchesHtml() {
         <div class="muted">${state.finalOf ? 'Loppuottelu' : 'Ottelu'} ${ended ? 'lopetettiin' : 'päättyi'} · tallennettu historiaan</div>
         <div class="winner">${fo.w ? `🏆 ${(fo.w === 'a' ? fm.a : fm.b).map(id => esc(nameOf(id))).join(' &amp; ')}` : '🤝 Tasan'}</div>
         <div class="muted">${tennisMatchText(fm, state, fo.w === 'b')}</div>
-      </div>` : `
+      </div>
+      ${(() => { const ph = state.finalOf && db.history.find(x => x.id === state.finalOf); return ph ? `
+      <div class="card podium">
+        <div class="muted">Turnauksen lopputulokset · ${esc(fmtName(ph.format))} ${esc(fmtDay(ph.date))}</div>
+        ${rankListHtml(ph, computeStandings(ph))}
+      </div>` : ''; })()}` : `
       <div class="card podium">
         <div class="muted">${fixed ? (state.finalOf ? 'Loppuottelut päättyivät' : 'Ottelut päättyivät') : 'Turnaus päättyi'} · tallennettu historiaan</div>
         <div class="winner">🏆 ${esc(fixed ? winnerName(state, top) : top[0].name)}</div>
-        <div class="muted">${ten
-          ? fixed ? `${scoreLabel(state, top[0])} · ${kpl(state.rounds.length, 'ottelu', 'ottelua')}`
-          : `${top[0].w} voittoa${top[1] ? ` · 2. ${esc(top[1].name)} (${top[1].w})` : ''}${top[2] ? ` · 3. ${esc(top[2].name)} (${top[2].w})` : ''}`
-          : `${top[0].pts} pistettä${top[1] ? ` · 2. ${esc(top[1].name)} (${top[1].pts})` : ''}${top[2] ? ` · 3. ${esc(top[2].name)} (${top[2].pts})` : ''}`}</div>
+        <div class="muted">${fixed ? `${scoreLabel(state, top[0])} · ${kpl(state.rounds.length, 'ottelu', 'ottelua')}` : `${scoreLabel(state, top[0])}`}</div>
+        ${rankListHtml(state, top)}
       </div>
       ${!ten && state.players.length >= 4 ? (fin
         ? `<div class="info"><span>🎾 <b>Loppuottelu:</b> ${finalResultHtml(fin)}</span></div><button id="openFinalBtn">${fin.finished ? 'Näytä loppuottelu' : '▶ Jatka loppuottelua'}</button>`
@@ -771,7 +788,7 @@ function matchesHtml() {
            <button id="seriesStatsBtn">📊 Vakioturnauksen tilastot</button>`
         : '<button id="seriesSaveBtn">⭐ Tallenna vakioturnaukseksi</button>'}`;
       actions += `
-      <button id="shareBtn" class="${!ten && !fin ? '' : 'primary big'}">📤 Jaa tulokset</button>
+      <button id="shareBtn" class="${!ten && !fin ? '' : 'primary big'}">📤 ${fin || (state.finalOf && db.history.some(x => x.id === state.finalOf)) ? 'Jaa turnauksen ja loppuottelun tulokset' : 'Jaa tulokset'}</button>
       ${single ? '' : `<button id="tableBtn">Näytä lopputulokset</button>${fixed ? '' : '<button id="nextBtn">Pelaa lisäkierros</button>'}`}`;
     } else {
       if (fixed && state.players.length === 4) actions = '<button id="swapBtn">🔄 Vaihda joukkueet</button>';
@@ -2444,7 +2461,7 @@ function resultsText(h) {
       ? `${medalEmoji(i)} ${r.name} – ${r.w}/${r.played} V · erät ${r.setsW}–${r.setsL} · pelit ${r.pts}–${r.against}`
       : `${medalEmoji(i)} ${r.name} – ${r.pts} p (${r.w}/${r.played} V)`));
   }
-  if (fin) lines.push('', `🎾 *Loppuottelu:* ${finalText(fin)}`);
+  if (fin) lines.push('', `🎾 *Loppuottelu*${fin.finished ? '' : ' (kesken)'}`, `${fin.finished ? '🏆 ' : ''}${finalText(fin)}`);
   return lines.join('\n');
 }
 
@@ -2472,7 +2489,7 @@ function resultsImage(h) {
   const s = h.seriesId && seriesById(h.seriesId);
   const ten = isTennis(h), single = singleMatch(h);
   const fin = !ten && finalOf(h.id);
-  const W = 1080, PAD = 64, HEAD = 280, ROW = 86, FOOT = fin ? 160 : 110;
+  const W = 1080, PAD = 64, HEAD = 280, ROW = 86, FOOT = fin ? 260 : 110;
   const H = HEAD + rows.length * ROW + FOOT;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
@@ -2509,7 +2526,12 @@ function resultsImage(h) {
     g.textAlign = 'left';
   });
   g.font = font(500, 28); g.fillStyle = '#586a84';
-  if (fin) { g.font = font(700, 30); g.fillStyle = "#12233d"; g.fillText(fit("🎾 Loppuottelu: " + finalText(fin), W - 2 * PAD), PAD, H - 96); }
+  if (fin) {
+    const y0 = H - 236;
+    g.fillStyle = '#ffffff'; g.beginPath(); g.roundRect ? g.roundRect(PAD - 24, y0, W - 2 * PAD + 48, 140, 28) : g.rect(PAD - 24, y0, W - 2 * PAD + 48, 140); g.fill();
+    g.fillStyle = '#1d5fd1'; g.font = font(800, 30); g.fillText(fin.finished ? '🎾 Loppuottelu' : '🎾 Loppuottelu (kesken)', PAD, y0 + 50);
+    g.fillStyle = '#12233d'; g.font = font(700, 34); g.fillText(fit((fin.finished ? '🏆 ' : '') + finalText(fin), W - 2 * PAD), PAD, y0 + 104);
+  }
   g.font = font(500, 28); g.fillStyle = "#586a84";
   g.fillText(fit(`${fmtFormat(h)} · ${h.players.length} pelaajaa${single ? "" : " · " + kpl(played, "kierros", "kierrosta")}`, W - 2 * PAD), PAD, H - 46);
   return new Promise(res => c.toBlob(res, 'image/png'));
@@ -2569,9 +2591,14 @@ function openShare(title, text, imageFn, fileBase) {
 }
 
 function shareResults(hid) {
-  const h = db.history.find(x => x.id === hid);
+  let h = db.history.find(x => x.id === hid);
   if (!h) return;
-  openShare(h.finished ? 'Jaa tulokset' : 'Jaa tilanne', resultsText(h), () => resultsImage(h), `padel-tulokset-${(h.date || '').slice(0, 10)}`);
+  // loppuottelusta jaetaan sen turnauksen tulokset ja loppuottelu yhdessä
+  const parent = h.finalOf && db.history.find(x => x.id === h.finalOf);
+  if (parent) h = parent;
+  const both = !isTennis(h) && finalOf(h.id);
+  const title = both ? 'Jaa turnaus ja loppuottelu' : h.finished ? 'Jaa tulokset' : 'Jaa tilanne';
+  openShare(title, resultsText(h), () => resultsImage(h), `padel-tulokset-${(h.date || '').slice(0, 10)}`);
 }
 
 function exportDb() {
