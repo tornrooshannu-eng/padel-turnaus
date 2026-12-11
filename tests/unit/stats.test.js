@@ -433,3 +433,48 @@ test('kiinteät parit: useampi ottelu joukkueita vaihtaen, sija erä- ja peliero
   place = n => S.placeOf(setsVsGames, rows, rows.findIndex(r => r.name === n));
   assert.deepEqual(['Antti', 'Juha', 'Pekka', 'Mikko'].map(place), [1, 2, 3, 4]);
 });
+
+/* ---------- otteluennuste ---------- */
+test('ennuste: sama Elo-kaava kuin rankingissa, ranking juuri ennen ottelua', () => {
+  const m1 = M([1, 2], [3, 4], 18, 6), m2 = M([1, 2], [3, 4], 12, 12), m3 = M([1, 3], [2, 4], null, null);
+  const P = S.predictMatches([tour([[m1], [m2], [m3]])]);
+  assert.equal(P.get(m1).pa, 0.5, 'kaikki aloittavat 1000:sta');
+  // m1: 18–6 → tulos 0,75, odotus 0,5 → Antti ja Pekka 1010, Juha ja Mikko 990
+  assert.ok(Math.abs(P.get(m2).pa - 1 / (1 + Math.pow(10, -20 / 400))) < 1e-12);
+  assert.ok(P.get(m2).pa > 0.5);
+  // pelaamaton ottelu saa ennusteen; m2 tasan 12–12 → ei muutosta. Antti+Juha (1010+990) vs Pekka+Mikko (1010+990)
+  assert.ok(Math.abs(P.get(m3).pa - 0.5) < 1e-12);
+});
+
+test('ennuste: esimerkki 1050 vs 975 → 61 %', () => {
+  // ranking-eroa 75 vastaava odotus Elo-kaavalla
+  assert.equal(Math.round(100 / (1 + Math.pow(10, -75 / 400))), 61);
+});
+
+test('ennuste: epävarma, kunnes kaikilla pelaajilla on vähintään 3 ottelua', () => {
+  const ms = [0, 1, 2, 3].map(() => M([1, 2], [3, 4], 12, 12));
+  const P = S.predictMatches([tour(ms.map(m => [m]))]);
+  assert.deepEqual(ms.map(m => P.get(m).unsure), [true, true, true, false]);
+  // yksikin uusi pelaaja tekee ennusteesta epävarman
+  const veterans = [0, 1, 2].map(() => M([1, 2], [3, 4], 12, 12)), rookie = M([1, 2], [3, 5], 12, 12);
+  const P2 = S.predictMatches([tour([...veterans.map(m => [m]), [rookie]], { names: ['Antti', 'Pekka', 'Juha', 'Mikko', 'Uusi'] })]);
+  assert.equal(P2.get(rookie).unsure, true);
+  assert.equal(S.PRED_MIN_GAMES, 3);
+  // pelaamaton ottelu ei kasvata ottelumäärää eikä lisää pelaajaa rankingiin
+  const R = S.rateTours([tour([[M([1, 2], [3, 4], null, null)]])]);
+  assert.equal(R.size, 0);
+});
+
+test('ennuste: yllätysvoitto, kun voittajan ennuste oli alle 30 %', () => {
+  const win = (aw, bw) => ({ aw, bw });
+  assert.equal(S.winnerChance({ pa: 0.25 }, win(true, false)), 0.25);
+  assert.equal(S.winnerChance({ pa: 0.25 }, win(false, true)), 0.75);
+  assert.equal(S.winnerChance({ pa: 0.25 }, win(false, false)), null, 'tasapeli');
+  assert.equal(S.winnerChance(null, win(true, false)), null);
+  assert.equal(S.winnerChance({ pa: 0.25 }, null), null);
+  assert.equal(S.isUpset({ pa: 0.29 }, win(true, false)), true);
+  assert.equal(S.isUpset({ pa: 0.3 }, win(true, false)), false, 'raja 30 % ei ole yllätys');
+  assert.equal(S.isUpset({ pa: 0.71 }, win(false, true)), true);
+  assert.equal(S.isUpset({ pa: 0.1 }, win(false, false)), false);
+  assert.equal(S.UPSET_LIMIT, 0.3);
+});

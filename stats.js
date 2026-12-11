@@ -92,7 +92,7 @@ function matchResult(m, h) {
 /* Elo-tyyppinen ranking otteluista: joukkueen vahvuus = pelaajien keskiarvo,
    tours = valmiit turnaukset aikajärjestyksessä (vanhin ensin).
    tulos = pisteosuus (esim. 15–9 → 0,625), joten myös voiton marginaali vaikuttaa. */
-function rateTours(tours) {
+function rateTours(tours, onMatch) {
   const P = new Map(); // key -> { name, r, games, hist: [{date, r}] }
   const get = (players, id) => {
     const name = nameIn(players, id), key = nameKey(name);
@@ -102,11 +102,15 @@ function rateTours(tours) {
   for (const h of tours) {
     const touched = new Set();
     for (const r of h.rounds) for (const m of r.matches) {
+      // ennuste myös pelaamattomalle ottelulle; pelaaja kirjataan rankingiin vasta ensimmäisestä tuloksesta
+      const peek = id => P.get(nameKey(nameIn(h.players, id))) || { r: RATING_START, games: 0 };
+      const pa = m.a.map(peek), pb = m.b.map(peek);
+      const ra = (pa[0].r + pa[1].r) / 2, rb = (pb[0].r + pb[1].r) / 2;
+      const exp = 1 / (1 + Math.pow(10, (rb - ra) / 400));
+      if (onMatch) onMatch(m, exp, [...pa, ...pb].some(p => p.games < PRED_MIN_GAMES));
       const res = matchResult(m, h);
       if (!res) continue;
       const A = m.a.map(id => get(h.players, id)), B = m.b.map(id => get(h.players, id));
-      const ra = (A[0].r + A[1].r) / 2, rb = (B[0].r + B[1].r) / 2;
-      const exp = 1 / (1 + Math.pow(10, (rb - ra) / 400));
       const delta = RATING_K * (res.share - exp);
       A.forEach(p => { p.r += delta; p.games++; touched.add(p); });
       B.forEach(p => { p.r -= delta; p.games++; touched.add(p); });
@@ -116,7 +120,26 @@ function rateTours(tours) {
   return P;
 }
 
+/* ---------- otteluennuste ----------
+   Ennuste = A-parin voittotodennäköisyys samalla Elo-kaavalla kuin ranking, pelaajien rankingista
+   juuri ennen ottelua (aiemmat turnaukset ja saman turnauksen aiemmat ottelut).
+   tours = turnaukset aikajärjestyksessä; palauttaa Map(ottelu → { pa, unsure }).
+   unsure = jollakin pelaajalla alle PRED_MIN_GAMES pelattua ottelua. */
+const PRED_MIN_GAMES = 3, UPSET_LIMIT = 0.3;
+function predictMatches(tours) {
+  const out = new Map();
+  rateTours(tours, (m, pa, unsure) => out.set(m, { pa, unsure }));
+  return out;
+}
+/* Voittajan ennuste (0–1) tai null, jos ottelulla ei ole voittajaa. */
+function winnerChance(pred, res) {
+  if (!pred || !res || res.aw === res.bw) return null;
+  return res.aw ? pred.pa : 1 - pred.pa;
+}
+const isUpset = (pred, res) => { const c = winnerChance(pred, res); return c !== null && c < UPSET_LIMIT; };
+
 // Stryker disable next-line all: Node-vienti, selaimessa ei käytössä
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { byName, nameIn, nameKey, RATING_START, RATING_K, isScored, computeStandings, fixedT, placeOf, winnerName, scoreLabel, matchResult, rateTours };
+  module.exports = { byName, nameIn, nameKey, RATING_START, RATING_K, isScored, computeStandings, fixedT, placeOf, winnerName, scoreLabel, matchResult, rateTours,
+    PRED_MIN_GAMES, UPSET_LIMIT, predictMatches, winnerChance, isUpset };
 }
