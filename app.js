@@ -323,6 +323,7 @@ function addRound() {
 const app = document.getElementById('app');
 const picker = document.getElementById('picker');
 let setupError = '';
+let moreActionsOpen = false; // "Lisää toimintoja" pysyy auki uudelleenpiirroissa (esim. pilvipäivitys)
 
 /* ---------- teema (vaalea / tumma), liukukytkin yläkulmassa ---------- */
 const themeToggle = document.getElementById('themeToggle');
@@ -692,8 +693,18 @@ function renderPlay() {
   const body = state.view === 'matches'
     ? matchesHtml()
     : tableHtml(state, Math.max(state.roundsTarget, state.rounds.length));
+  const undo = state.view === 'matches' ? undoBtnHtml() : '';
+  const reset = '<button id="resetBtn">Uusi turnaus</button>';
+  const done = finished();
   app.innerHTML = tabs + body + `
-    <div class="actions">${state.view === 'table' ? `<button id="backMatchesBtn">← Takaisin ${finished() ? 'tulosnäkymään' : 'otteluihin'}</button>` : ''}<button id="resetBtn" class="danger">Uusi turnaus</button></div>`;
+    <div class="actions">${state.view === 'table' ? `<button id="backMatchesBtn">← Takaisin ${done ? 'tulosnäkymään' : 'otteluihin'}</button>` : ''}${done ? reset : ''}</div>
+    ${undo || !done ? `
+    <details class="more-actions" id="moreActions" ${moreActionsOpen ? 'open' : ''}>
+      <summary>Lisää toimintoja</summary>
+      <div class="actions">${undo}${done ? '' : reset}</div>
+    </details>` : ''}`;
+  const ma = document.getElementById('moreActions');
+  if (ma) ma.ontoggle = () => { moreActionsOpen = ma.open; };
   const bmb = document.getElementById('backMatchesBtn');
   if (bmb) bmb.onclick = () => { state.view = 'matches'; state.shownRound = state.rounds.length - 1; save(); render(); window.scrollTo(0, 0); };
 
@@ -707,6 +718,14 @@ function renderPlay() {
     save(); render(); window.scrollTo(0, 0);
   };
   if (state.view === 'matches') bindMatches();
+}
+
+/* Viimeisimmän kierroksen (kiinteillä pareilla ottelun) poisto; näkyy vain viimeistä kierrosta katsottaessa. */
+function undoBtnHtml() {
+  const ri = Math.min(state.shownRound, state.rounds.length - 1);
+  if (ri !== state.rounds.length - 1) return '';
+  if (!fixedT(state)) return `<button id="undoBtn" class="danger">Poista kierros ${ri + 1}</button>`;
+  return state.rounds.length > 1 ? `<button id="undoBtn" class="danger">Poista ottelu ${ri + 1}</button>` : '';
 }
 
 /* Koko lopputulos tiiviinä listana (turnauksen päättymisnäkymä). */
@@ -744,6 +763,7 @@ function matchesHtml() {
         <span class="names">${esc(nameOf(m.b[0]))} &amp; ${esc(nameOf(m.b[1]))}</span>
         <input type="number" inputmode="numeric" min="0" max="${state.points}" data-m="${mi}" data-side="b" value="${val(m.sb)}" aria-label="Pisteet ${esc(nameOf(m.b[0]))} ja ${esc(nameOf(m.b[1]))}">
       </div>
+      <p class="err score-err" id="scoreErr${mi}" role="alert" hidden></p>
     </div>`;
   }).join('');
   const byes = r.byes.length ? `<p class="muted bye">Tauolla: ${r.byes.map(id => esc(nameOf(id))).join(', ')}</p>` : '';
@@ -772,7 +792,7 @@ function matchesHtml() {
       </div>` : ''; })()}` : `
       <div class="card podium">
         <div class="muted">${fixed ? (state.finalOf ? 'Loppuottelut päättyivät' : 'Ottelut päättyivät') : 'Turnaus päättyi'} · tallennettu historiaan</div>
-        <div class="winner">🏆 ${esc(fixed ? winnerName(state, top) : top[0].name)}</div>
+        <div class="winner">🏆 ${esc(winnerName(state, top))}</div>
         <div class="muted">${fixed ? `${scoreLabel(state, top[0])} · ${kpl(state.rounds.length, 'ottelu', 'ottelua')}` : `${scoreLabel(state, top[0])}`}</div>
         ${rankListHtml(state, top)}
       </div>
@@ -795,8 +815,6 @@ function matchesHtml() {
       else actions = `<button id="nextBtn" class="primary big" ${complete ? '' : 'disabled'}>${complete ? 'Seuraava kierros →' : 'Syötä kaikki tulokset'}</button>`;
       if (ten) actions += `<button id="stopBtn">⏹ Lopeta ${fixed ? (state.finalOf ? 'loppuottelu' : 'ottelu') : 'turnaus'} tähän</button>`;
     }
-    if (!fixed) actions += `<button id="undoBtn" class="danger">Poista kierros ${ri + 1}</button>`;
-    else if (state.rounds.length > 1) actions += `<button id="undoBtn" class="danger">Poista ottelu ${ri + 1}</button>`;
   }
   return `
   ${single ? '' : `<div class="rounds">${chips}</div>`}
@@ -824,14 +842,22 @@ function bindMatches() {
       const side = inp.dataset.side, other = side === 'a' ? 'b' : 'a';
       const otherInp = app.querySelector(`input[data-m="${inp.dataset.m}"][data-side="${other}"]`);
       const v = parseInt(inp.value, 10);
-      if (inp.value === '' || isNaN(v)) {
+      // Liian suurta tai negatiivista lukua ei korjata hiljaa: näytetään virhe, eikä tulosta tallenneta.
+      const bad = inp.value !== '' && !isNaN(v) && (v < 0 || v > state.points);
+      const err = document.getElementById('scoreErr' + inp.dataset.m);
+      inp.classList.toggle('invalid', bad);
+      inp.setAttribute('aria-invalid', bad ? 'true' : 'false');
+      if (err) {
+        err.hidden = !bad;
+        err.textContent = bad ? (v < 0 ? 'Pisteet eivät voi olla negatiivisia.' : `Enintään ${state.points} pistettä. Tarkista tulos.`) : '';
+      }
+      if (inp.value === '' || isNaN(v) || bad) {
         m['s' + side] = null; m['s' + other] = null; otherInp.value = '';
       } else {
-        const c = Math.max(0, Math.min(state.points, v));
-        m['s' + side] = c; m['s' + other] = state.points - c;
-        otherInp.value = state.points - c;
-        if (c !== v) inp.value = c;
+        m['s' + side] = v; m['s' + other] = state.points - v;
+        otherInp.value = state.points - v;
       }
+      otherInp.classList.remove('invalid'); otherInp.setAttribute('aria-invalid', 'false');
       save();
       refreshRoundStatus(r, ri);
     });
@@ -888,7 +914,7 @@ function bindMatches() {
     if (!r || ri !== state.rounds.length - 1) return render();
     const hasScores = r.matches.some(hasAnyScore);
     const fx = fixedT(state);
-    if (hasScores && !confirm(`Poistetaanko ${fx ? 'ottelu' : 'kierros'} ${ri + 1} tuloksineen?${fx ? ' Edellinen ottelu jatkuu siitä, mihin se jäi.' : ''}`)) return;
+    if (!confirm(`Poistetaanko ${fx ? 'ottelu' : 'kierros'} ${ri + 1}${hasScores ? ' tuloksineen' : ''}?${hasScores ? '' : ` ${fx ? 'Siinä' : 'Kierroksella'} ei ole vielä tuloksia.`}${fx ? ' Edellinen ottelu jatkuu siitä, mihin se jäi.' : ''}`)) return;
     state.rounds.pop();
     // joukkueiden vaihdon peruminen: edellinen (kesken lopetettu) ottelu jatkuu
     const pm = fx && state.rounds.length && state.rounds[state.rounds.length - 1].matches[0];
@@ -1253,14 +1279,14 @@ function tableHtml(T, total) {
     <table>
       <thead><tr><th>#</th><th>Pelaaja</th><th>V</th><th>O</th><th>H</th><th title="Erät">Erät</th><th title="Pelit">Pelit</th><th>+/−</th></tr></thead>
       <tbody>
-      ${rows.map((x, i) => `<tr>
-        <td><span class="rank ${i < 3 && x.played ? 'r' + (i + 1) : ''}">${i + 1}</span></td>
+      ${rows.map((x, i) => { const pl = placeOf(T, rows, i); return `<tr>
+        <td><span class="rank ${pl <= 3 && x.played ? 'r' + pl : ''}">${pl}</span></td>
         <td>${playerLink(x.name)}${x.byes ? ` <span class="muted small">(${x.byes} tauko${x.byes > 1 ? 'a' : ''})</span>` : ''}</td>
         <td class="pts">${x.w}</td><td>${x.played}</td><td>${x.l}</td>
-        <td>${x.setsW}–${x.setsL}</td><td>${x.pts}–${x.against}</td><td>${sd(x.pts, x.against)}</td></tr>`).join('')}
+        <td>${x.setsW}–${x.setsL}</td><td>${x.pts}–${x.against}</td><td>${sd(x.pts, x.against)}</td></tr>`; }).join('')}
       </tbody>
     </table>
-    <p class="muted small">V = voitetut ottelut, O = pelatut, H = häviöt, Erät ja Pelit = voitetut–hävityt, +/− = peliero. Järjestys: voitot, erä-ero, peliero.</p>
+    <p class="muted small">V = voitetut ottelut, O = pelatut, H = häviöt, Erät ja Pelit = voitetut–hävityt, +/− = peliero. Järjestys: voitot, erä-ero, peliero, keskinäiset ottelut. Jos nekin ovat tasan, sija jaetaan.</p>
   </section>`;
   }
   const anyDraw = rows.some(x => x.d > 0);
@@ -1272,16 +1298,16 @@ function tableHtml(T, total) {
       <thead><tr><th>#</th><th>Pelaaja</th><th>Pist.</th><th>O</th><th>V</th>${anyDraw ? '<th>T</th>' : ''}<th>H</th><th>+/−</th></tr></thead>
       <tbody>
       ${rows.map((x, i) => {
-        const diff = x.pts - x.against;
+        const diff = x.pts - x.against, pl = placeOf(T, rows, i);
         return `<tr>
-          <td><span class="rank ${i < 3 && x.played ? 'r' + (i + 1) : ''}">${i + 1}</span></td>
+          <td><span class="rank ${pl <= 3 && x.played ? 'r' + pl : ''}">${pl}</span></td>
           <td>${playerLink(x.name)}${x.byes ? ` <span class="muted small">(${x.byes} tauko${x.byes > 1 ? 'a' : ''})</span>` : ''}</td>
           <td class="pts">${x.pts}</td><td>${x.played}</td><td>${x.w}</td>${anyDraw ? `<td>${x.d}</td>` : ''}<td>${x.l}</td>
           <td>${diff > 0 ? '+' : ''}${diff}</td></tr>`;
       }).join('')}
       </tbody>
     </table>
-    <p class="muted small">Pist. = kokonaispisteet, O = pelatut ottelut, V = voitot, ${anyDraw ? 'T = tasapelit, ' : ''}H = häviöt, +/− = piste-ero. Järjestys: pisteet, voitot, piste-ero.</p>
+    <p class="muted small">Pist. = kokonaispisteet, O = pelatut ottelut, V = voitot, ${anyDraw ? 'T = tasapelit, ' : ''}H = häviöt, +/− = piste-ero. Järjestys: pisteet, voitot, piste-ero, keskinäiset ottelut. Jos nekin ovat tasan, sija jaetaan.</p>
   </section>`;
 }
 
@@ -1332,7 +1358,7 @@ function renderHistory() {
 // Yhden ottelun (kiinteät parit) tulos historiassa
 const singleMatch = h => fixedT(h) && h.rounds.length === 1 && h.rounds[0].matches[0];
 function histCardHtml(x) {
-  const top = computeStandings(x)[0];
+  const rows = computeStandings(x), top = rows[0];
   const played = x.rounds.filter(r => roundComplete(r, x)).length;
   const fin = !isTennis(x) && finalOf(x.id);
   const parent = x.finalOf && db.history.find(p => p.id === x.finalOf);
@@ -1345,7 +1371,7 @@ function histCardHtml(x) {
       <div class="muted">${fmtFormat(x)} · ${x.players.length} pelaajaa${single ? '' : ` · ${played}/${Math.max(x.roundsTarget || 0, x.rounds.length)} kierrosta`}</div>
       ${parent ? `<div class="muted small">Kuuluu turnaukseen ${fmtName(parent.format)} ${fmtDay(parent.date)}</div>` : ''}
       ${single ? `<div>${finalResultHtml(x)}</div>`
-        : top && top.played ? `<div>${x.finished ? '🏆' : 'Johdossa:'} <b>${esc(top.name)}</b> (${scoreLabel(x, top)})</div>` : ''}
+        : top && top.played ? `<div>${x.finished ? '🏆' : 'Johdossa:'} <b>${esc(winnerName(x, rows))}</b> (${scoreLabel(x, top)})</div>` : ''}
       ${fin ? `<div class="hist-final">🎾 Loppuottelu: ${finalResultHtml(fin)}</div>` : ''}
     </button>`;
 }
@@ -2458,8 +2484,8 @@ function resultsText(h) {
   else {
     lines.push(h.finished ? '*Lopputulokset*' : `*Tilanne ${played}. kierroksen jälkeen*`, '');
     lines.push(...rows.map((r, i) => ten
-      ? `${medalEmoji(i)} ${r.name} – ${r.w}/${r.played} V · erät ${r.setsW}–${r.setsL} · pelit ${r.pts}–${r.against}`
-      : `${medalEmoji(i)} ${r.name} – ${r.pts} p (${r.w}/${r.played} V)`));
+      ? `${medalEmoji(placeOf(h, rows, i) - 1)} ${r.name} – ${r.w}/${r.played} V · erät ${r.setsW}–${r.setsL} · pelit ${r.pts}–${r.against}`
+      : `${medalEmoji(placeOf(h, rows, i) - 1)} ${r.name} – ${r.pts} p (${r.w}/${r.played} V)`));
   }
   if (fin) lines.push('', `🎾 *Loppuottelu*${fin.finished ? '' : ' (kesken)'}`, `${fin.finished ? '🏆 ' : ''}${finalText(fin)}`);
   return lines.join('\n');
@@ -2512,12 +2538,12 @@ function resultsImage(h) {
   rows.forEach((r, i) => {
     const y = top + i * ROW;
     if (i % 2 === 1) { g.fillStyle = '#f3f7fd'; g.fillRect(PAD - 24, y, W - 2 * PAD + 48, ROW); }
-    const cy = y + ROW / 2;
+    const cy = y + ROW / 2, k = placeOf(h, rows, i) - 1; // k = sija − 1 (tasatulokset jakavat sijan)
     g.beginPath(); g.arc(PAD + 26, cy, 26, 0, Math.PI * 2);
-    g.fillStyle = i < 3 ? medals[i] : '#dbe8fc'; g.fill();
-    g.fillStyle = i < 3 && i !== 2 ? '#000000' : i === 2 ? '#ffffff' : '#12233d';
-    g.font = font(800, 28); g.textAlign = 'center'; g.fillText(String(i + 1), PAD + 26, cy + 10);
-    g.textAlign = 'left'; g.fillStyle = '#12233d'; g.font = font(i === 0 ? 800 : 600, 38);
+    g.fillStyle = k < 3 ? medals[k] : '#dbe8fc'; g.fill();
+    g.fillStyle = k < 3 && k !== 2 ? '#000000' : k === 2 ? '#ffffff' : '#12233d';
+    g.font = font(800, 28); g.textAlign = 'center'; g.fillText(String(k + 1), PAD + 26, cy + 10);
+    g.textAlign = 'left'; g.fillStyle = '#12233d'; g.font = font(k === 0 ? 800 : 600, 38);
     g.fillText(fit(r.name, W - 2 * PAD - 420), PAD + 80, cy + 13);
     g.textAlign = 'right'; g.font = font(800, 40); g.fillStyle = '#1d5fd1';
     g.fillText(ten ? `${r.w} V` : `${r.pts} p`, W - PAD, cy + 14);

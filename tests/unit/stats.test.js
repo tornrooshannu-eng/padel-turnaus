@@ -29,10 +29,39 @@ test('sarjataulukko: tauot lasketaan', () => {
   assert.equal(e.played, 0);
 });
 
-test('sijoitus: tavallisessa turnauksessa järjestysnumero', () => {
+test('sijoitus: parit, joilla samat pisteet, voitot ja piste-ero, jakavat sijan', () => {
   const T = tour([[M([1, 2], [3, 4], 15, 9)]]);
   const rows = S.computeStandings(T);
-  assert.deepEqual(rows.map((r, i) => S.placeOf(T, rows, i)), [1, 2, 3, 4]);
+  assert.deepEqual(rows.map((r, i) => S.placeOf(T, rows, i)), [1, 1, 3, 3]);
+  assert.equal(S.winnerName(T, rows), 'Antti & Pekka');
+});
+
+test('sijoitus: keskinäinen ottelu ratkaisee tasapisteet', () => {
+  // A ja C päätyvät tasan (24 p, 1 voitto, ±0), mutta C voitti A:n keskinäisessä ottelussa.
+  const Tr = tour([
+    [M([3, 2], [1, 4], 14, 10)],  // C+B 14–10 A+D, E tauolla
+    [M([1, 2], [4, 5], 14, 10)],  // A+B 14–10 D+E, C tauolla
+    [M([3, 5], [2, 4], 10, 14)],  // C+E 10–14 B+D, A tauolla
+  ], { names: ['A', 'B', 'C', 'D', 'E'] });
+  const rows = S.computeStandings(Tr);
+  const by = n => rows.find(r => r.name === n);
+  assert.deepEqual([by('A').pts, by('A').w, by('A').pts - by('A').against], [24, 1, 0]);
+  assert.deepEqual([by('C').pts, by('C').w, by('C').pts - by('C').against], [24, 1, 0]);
+  assert.deepEqual(by('C').h2h, [1, 4]);
+  assert.deepEqual(by('A').h2h, [0, -4]);
+  assert.deepEqual(rows.map(r => r.name), ['B', 'D', 'C', 'A', 'E'], 'C ennen A:ta aakkosista huolimatta');
+  assert.deepEqual(rows.map((r, i) => S.placeOf(Tr, rows, i)), [1, 2, 3, 4, 5]);
+});
+
+test('sijoitus: tasan myös keskinäisissä otteluissa → jaettu sija', () => {
+  const Tr = tour([
+    [M([1, 2], [3, 4], 16, 8)],   // Antti+Pekka 16–8 Juha+Mikko
+    [M([3, 2], [1, 4], 16, 8)],   // Juha+Pekka 16–8 Antti+Mikko
+  ]);
+  const rows = S.computeStandings(Tr);
+  const place = n => S.placeOf(Tr, rows, rows.findIndex(r => r.name === n));
+  assert.deepEqual(['Pekka', 'Antti', 'Juha', 'Mikko'].map(place), [1, 2, 2, 4]);
+  assert.equal(S.winnerName(Tr, rows), 'Pekka');
 });
 
 test('ranking: voittajat nousevat ja häviäjät laskevat yhtä paljon', () => {
@@ -196,14 +225,14 @@ test('kiinteät parit: sija ratkeaa voitoista, sitten erä- ja pelierosta', () =
   assert.deepEqual(rows3.map((r, i) => S.placeOf(T3, rows3, i)), [1, 1, 3, 3]);
 });
 
-test('sijat ja voittaja vaihtuvilla pareilla tenniksessä: järjestysnumero', () => {
+test('sijat ja voittaja vaihtuvilla pareilla tenniksessä: tasatulokset jakavat sijan', () => {
   const Tt = tennisTour([TM([1, 4], [2, 3], games('b', 12))], 'rotate');
   const rows = S.computeStandings(Tt);
-  assert.deepEqual(rows.map((r, i) => S.placeOf(Tt, rows, i)), [1, 2, 3, 4]);
-  assert.equal(S.winnerName(Tt, rows), rows[0].name);
+  assert.deepEqual(rows.map((r, i) => S.placeOf(Tt, rows, i)), [1, 1, 3, 3]);
+  assert.equal(S.winnerName(Tt, rows), 'Juha & Pekka');
   assert.equal(S.fixedT(Tt), false);
   assert.equal(S.fixedT({ format: 'americano', tennisMode: 'fixed' }), false);
-  assert.equal(S.winnerName(tour([[M([1, 2], [3, 4], 15, 9)]]), S.computeStandings(tour([[M([1, 2], [3, 4], 15, 9)]]))), 'Antti');
+  assert.equal(S.winnerName(tour([[M([1, 2], [3, 4], 15, 9)]]), S.computeStandings(tour([[M([1, 2], [3, 4], 15, 9)]]))), 'Antti & Pekka');
 });
 
 test('tuloksen nimike', () => {

@@ -1,15 +1,15 @@
 /* Service worker: sovellus toimii myös ilman nettiyhteyttä.
    Muista nostaa VERSION ja index.html:n ?v= -tunnisteet jokaisessa julkaisussa. */
-const VERSION = 'v18';
+const VERSION = 'v19';
 const CACHE = 'padel-' + VERSION;
 const SHELL = [
   './',
-  'style.css?v=18',
-  'tennis.js?v=18',
-  'stats.js?v=18',
-  'app.js?v=18',
-  'cloud.js?v=18',
-  'cloud-config.js?v=18',
+  'style.css?v=19',
+  'tennis.js?v=19',
+  'stats.js?v=19',
+  'app.js?v=19',
+  'cloud.js?v=19',
+  'cloud-config.js?v=19',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',

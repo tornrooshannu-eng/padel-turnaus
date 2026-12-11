@@ -41,19 +41,39 @@ function computeStandings(T) {
       add(m.b, B, A, m.sb, m.sa, -cmp);
     }
   }
-  const diff = x => x.pts - x.against;
-  return [...s.values()].sort(ten
-    ? (x, y) => y.w - x.w || (y.setsW - y.setsL) - (x.setsW - x.setsL) || diff(y) - diff(x) || byName(x.name, y.name)
-    : (x, y) => y.pts - x.pts || y.w - x.w || diff(y) - diff(x) || byName(x.name, y.name));
+  const rows = [...s.values()];
+  // Tasatilanteen ratkaisu: keskinäiset ottelut (voitot, sitten piste-/peliero) niissä otteluissa,
+  // joissa samassa tasatilanteessa olevat pelasivat toisiaan vastaan.
+  const tie = new Map(rows.map(x => [x.id, mainKey(T, x).join('|')]));
+  for (const x of rows) x.h2h = [0, 0];
+  for (const r of T.rounds) for (const m of r.matches) {
+    if (!isScored(m, T)) continue;
+    let A = m.sa, B = m.sb, cmp = A - B;
+    if (ten) { const o = tennisResult(m.log, !!m.end, cfg); [A, B] = o.r.games; cmp = o.w === 'a' ? 1 : o.w === 'b' ? -1 : 0; }
+    const side = (ids, opp, own, other, c) => ids.forEach(id => {
+      const x = s.get(id);
+      if (!x || !opp.some(o => s.has(o) && tie.get(o) === tie.get(id))) return;
+      if (c > 0) x.h2h[0]++;
+      x.h2h[1] += own - other;
+    });
+    side(m.a, m.b, A, B, cmp);
+    side(m.b, m.a, B, A, -cmp);
+  }
+  return rows.sort((x, y) => cmpKeys(rankKey(T, x), rankKey(T, y)) || byName(x.name, y.name));
 }
+/* Järjestysavaimet (suurempi parempi). Pisteturnaus: pisteet, voitot, piste-ero.
+   Tennis: voitot, erä-ero, peliero. rankKey lisää perään keskinäiset ottelut. */
+const mainKey = (T, x) => isTennis(T) ? [x.w, x.setsW - x.setsL, x.pts - x.against] : [x.pts, x.w, x.pts - x.against];
+const rankKey = (T, x) => [...mainKey(T, x), ...(x.h2h || [0, 0])];
+const cmpKeys = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return b[i] - a[i]; return 0; };
 // Pelaajan tulos lyhyesti: "24 p" tai tenniksessä "2/3 V"
-// Sijoitukset: yhdessä ottelussa voittajapari jakaa 1. sijan ja häviäjät 3. sijan, muuten järjestysnumero
-// Kiinteillä pareilla (tennisottelu / loppuottelu) tasatulokset jakavat sijan: 1 + paremmin sijoittuneiden määrä.
+// Sijoitukset: tasatulokset jakavat sijan (1 + paremmin sijoittuneiden määrä), esim. 1., 1., 3.
+// Kiinteillä pareilla (tennisottelu / loppuottelu) ratkaisevat voitot, erä- ja peliero; muuten myös keskinäiset ottelut.
 const fixedT = T => isTennis(T) && T.tennisMode === 'fixed';
 const tkey = x => [x.w, x.setsW - x.setsL, x.pts - x.against];
 const better = (x, y) => { const a = tkey(x), b = tkey(y); for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
-const placeOf = (T, rows, i) => fixedT(T) ? 1 + rows.filter(r => better(r, rows[i])).length : i + 1;
-const winnerName = (T, rows) => fixedT(T) ? rows.filter((r, i) => placeOf(T, rows, i) === 1).map(r => r.name).join(" & ") : rows[0].name;
+const placeOf = (T, rows, i) => 1 + rows.filter(fixedT(T) ? r => better(r, rows[i]) : r => cmpKeys(rankKey(T, r), rankKey(T, rows[i])) < 0).length;
+const winnerName = (T, rows) => rows.filter((r, i) => placeOf(T, rows, i) === 1).map(r => r.name).join(" & ");
 const scoreLabel = (T, row) => isTennis(T) ? `${row.w}/${row.played} V` : `${row.pts} p`;
 
 /* Ottelun tulos yhtenäisessä muodossa kaikille pistelaskuille:
