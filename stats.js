@@ -23,7 +23,7 @@ function isScored(m, T) {
    Pisteturnaus: pisteet, voitot, piste-ero. Tennis: voitot, erä-ero, peliero (pts = voitetut pelit). */
 function computeStandings(T) {
   const ten = isTennis(T), cfg = ten ? tcfg(T) : null;
-  const s = new Map();
+  const s = new Map(), results = []; // results: kirjatut ottelut keskinäisiä otteluita varten
   for (const p of T.players) s.set(p.id, { id: p.id, name: p.name, pts: 0, against: 0, played: 0, w: 0, d: 0, l: 0, byes: 0, setsW: 0, setsL: 0 });
   for (const r of T.rounds) {
     for (const id of r.byes) if (s.has(id)) s.get(id).byes++;
@@ -39,20 +39,18 @@ function computeStandings(T) {
       });
       add(m.a, A, B, m.sa, m.sb, cmp);
       add(m.b, B, A, m.sb, m.sa, -cmp);
+      results.push({ m, A, B, cmp });
     }
   }
   const rows = [...s.values()];
   // Tasatilanteen ratkaisu: keskinäiset ottelut (voitot, sitten piste-/peliero) niissä otteluissa,
   // joissa samassa tasatilanteessa olevat pelasivat toisiaan vastaan.
-  const tie = new Map(rows.map(x => [x.id, mainKey(T, x).join('|')]));
+  const tied = (x, y) => cmpKeys(mainKey(T, x), mainKey(T, y)) === 0;
   for (const x of rows) x.h2h = [0, 0];
-  for (const r of T.rounds) for (const m of r.matches) {
-    if (!isScored(m, T)) continue;
-    let A = m.sa, B = m.sb, cmp = A - B;
-    if (ten) { const o = tennisResult(m.log, !!m.end, cfg); [A, B] = o.r.games; cmp = o.w === 'a' ? 1 : o.w === 'b' ? -1 : 0; }
+  for (const { m, A, B, cmp } of results) {
     const side = (ids, opp, own, other, c) => ids.forEach(id => {
       const x = s.get(id);
-      if (!x || !opp.some(o => s.has(o) && tie.get(o) === tie.get(id))) return;
+      if (!x || !opp.some(o => s.has(o) && tied(s.get(o), x))) return;
       if (c > 0) x.h2h[0]++;
       x.h2h[1] += own - other;
     });
@@ -64,15 +62,13 @@ function computeStandings(T) {
 /* Järjestysavaimet (suurempi parempi). Pisteturnaus: pisteet, voitot, piste-ero.
    Tennis: voitot, erä-ero, peliero. rankKey lisää perään keskinäiset ottelut. */
 const mainKey = (T, x) => isTennis(T) ? [x.w, x.setsW - x.setsL, x.pts - x.against] : [x.pts, x.w, x.pts - x.against];
-const rankKey = (T, x) => [...mainKey(T, x), ...(x.h2h || [0, 0])];
-const cmpKeys = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return b[i] - a[i]; return 0; };
+const rankKey = (T, x) => [...mainKey(T, x), ...x.h2h];
+const cmpKeys = (a, b) => { const i = a.findIndex((v, k) => v !== b[k]); return i < 0 ? 0 : b[i] - a[i]; };
 // Pelaajan tulos lyhyesti: "24 p" tai tenniksessä "2/3 V"
 // Sijoitukset: tasatulokset jakavat sijan (1 + paremmin sijoittuneiden määrä), esim. 1., 1., 3.
-// Kiinteillä pareilla (tennisottelu / loppuottelu) ratkaisevat voitot, erä- ja peliero; muuten myös keskinäiset ottelut.
+// Kaikissa muodoissa (myös kiinteät parit) ratkaisevat järjestysavain ja keskinäiset ottelut.
 const fixedT = T => isTennis(T) && T.tennisMode === 'fixed';
-const tkey = x => [x.w, x.setsW - x.setsL, x.pts - x.against];
-const better = (x, y) => { const a = tkey(x), b = tkey(y); for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
-const placeOf = (T, rows, i) => 1 + rows.filter(fixedT(T) ? r => better(r, rows[i]) : r => cmpKeys(rankKey(T, r), rankKey(T, rows[i])) < 0).length;
+const placeOf = (T, rows, i) => 1 + rows.filter(r => cmpKeys(rankKey(T, r), rankKey(T, rows[i])) < 0).length;
 const winnerName = (T, rows) => rows.filter((r, i) => placeOf(T, rows, i) === 1).map(r => r.name).join(" & ");
 const scoreLabel = (T, row) => isTennis(T) ? `${row.w}/${row.played} V` : `${row.pts} p`;
 

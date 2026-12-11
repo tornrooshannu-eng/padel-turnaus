@@ -64,6 +64,21 @@ test('sijoitus: tasan myös keskinäisissä otteluissa → jaettu sija', () => {
   assert.equal(S.winnerName(Tr, rows), 'Pekka');
 });
 
+test('sijoitus: tasapeli keskinäisessä ottelussa ei ole voitto', () => {
+  // Kaikki ottelut tasan: A ja B 36 p, C, D ja E 24 p. D ja E pelasivat toisiaan vastaan (tasapeli),
+  // C ei pelannut kummankaan kanssa vastakkain → keskinäiset ottelut eivät erottele, sija jaetaan.
+  const Tr = tour([
+    [M([5, 2], [4, 1], 12, 12)],
+    [M([1, 2], [3, 4], 12, 12)],
+    [M([1, 2], [3, 5], 12, 12)],
+  ], { names: ['A', 'B', 'C', 'D', 'E'] });
+  Tr.rounds[0].byes = [3]; Tr.rounds[1].byes = [5]; Tr.rounds[2].byes = [4];
+  const rows = S.computeStandings(Tr);
+  assert.deepEqual(rows.find(r => r.name === 'D').h2h, [0, 0]);
+  assert.deepEqual(rows.map(r => r.name), ['A', 'B', 'C', 'D', 'E']);
+  assert.deepEqual(rows.map((r, i) => S.placeOf(Tr, rows, i)), [1, 1, 3, 3, 3]);
+});
+
 test('ranking: voittajat nousevat ja häviäjät laskevat yhtä paljon', () => {
   const R = S.rateTours([tour([[M([1, 2], [3, 4], 18, 6)]])]);
   const r = n => R.get(n.toLowerCase()).r;
@@ -233,6 +248,24 @@ test('sijat ja voittaja vaihtuvilla pareilla tenniksessä: tasatulokset jakavat 
   assert.equal(S.fixedT(Tt), false);
   assert.equal(S.fixedT({ format: 'americano', tennisMode: 'fixed' }), false);
   assert.equal(S.winnerName(tour([[M([1, 2], [3, 4], 15, 9)]]), S.computeStandings(tour([[M([1, 2], [3, 4], 15, 9)]]))), 'Antti & Pekka');
+});
+
+test('vaihtuvat parit tenniksessä: erä-ero ratkaisee ennen peli-eroa ja keskinäisiä otteluita', () => {
+  const tb = w => games('a', 5) + games('b', 5) + games(w, 1) + games(w === 'a' ? 'b' : 'a', 1) + w.repeat(7); // 7–6
+  const Tt = tennisTour([
+    { court: 1, a: [1, 2], b: [3, 4], log: games('a', 4) + games('b', 6) + tb('b') },        // Juha+Mikko 6–4, 7–6
+    { court: 1, a: [1, 3], b: [2, 4], log: games('b', 2) + games('a', 6) + games('a', 4) + games('b', 6) + 'a'.repeat(10) }, // Antti+Juha 6–2, 4–6, 10–0
+  ]);
+  for (const m of Tt.rounds[0].matches) { const { r } = T.tennisResult(m.log, false, CFG); m.sa = r.sw[0]; m.sb = r.sw[1]; }
+  const rows = S.computeStandings(Tt);
+  const by = n => rows.find(r => r.name === n);
+  // Antti ja Mikko: 1 voitto ja pelit 21–21, mutta erät Antti 2–3, Mikko 3–2
+  assert.deepEqual([by('Antti').w, by('Antti').setsW, by('Antti').setsL, by('Antti').pts, by('Antti').against], [1, 2, 3, 21, 21]);
+  assert.deepEqual([by('Mikko').w, by('Mikko').setsW, by('Mikko').setsL, by('Mikko').pts, by('Mikko').against], [1, 3, 2, 21, 21]);
+  assert.deepEqual(rows.map(r => r.name), ['Juha', 'Mikko', 'Antti', 'Pekka']);
+  assert.deepEqual(rows.map((r, i) => S.placeOf(Tt, rows, i)), [1, 2, 3, 4]);
+  assert.equal(S.fixedT(Tt), false);
+  assert.equal(S.fixedT({ ...Tt, tennisMode: 'fixed' }), true);
 });
 
 test('tuloksen nimike', () => {
