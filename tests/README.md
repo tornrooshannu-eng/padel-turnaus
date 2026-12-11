@@ -2,7 +2,7 @@
 
 | Testi | Mitä | Aja |
 |---|---|---|
-| Yksikkötestit (`tests/unit/`) | Tennispisteet (`tennis.js`), sarjataulukko, sijoitukset ja ranking (`stats.js`), alle sekunnissa | repon juuressa `npm test` |
+| Yksikkötestit (`tests/unit/`) | Tennispisteet (`tennis.js`), sarjataulukko, sijoitukset, ranking ja otteluennuste (`stats.js`), alle sekunnissa | repon juuressa `npm test` |
 | Mutaatiotestaus (Stryker) | Kuinka hyvin yksikkötestit huomaavat virheitä | repon juuressa `npm run test:mutation` |
 | Pilvitesti (`tests/cloud.test.js`) | Porukat ja synkronointi selaimella Firebase-emulaattoria vastaan | `tests`-kansiossa `npm test` |
 
@@ -19,7 +19,7 @@ Ajo kestää noin puolitoista minuuttia. Raportti: `reports/mutation/mutation.ht
 | Tiedosto | Pistemäärä | Selvinneet |
 |---|---|---|
 | `tennis.js` (tennispisteet) | 94 % | 26, kaikki ekvivalentteja |
-| `stats.js` (sarjataulukko, sijat, ranking) | 99,6 % | 1, ekvivalentti |
+| `stats.js` (sarjataulukko, sijat, ranking, otteluennuste) | 99,7 % | 1, ekvivalentti |
 
 Ekvivalentti mutantti ei muuta toimintaa, joten mikään testi ei voi huomata sitä. Selvinneet on todettu
 ekvivalenteiksi vertaamalla niitä alkuperäiseen koodiin kaikilla erätulosyhdistelmillä, satunnaisilla
