@@ -478,3 +478,17 @@ test('ennuste: yllätysvoitto, kun voittajan ennuste oli alle 30 %', () => {
   assert.equal(S.isUpset({ pa: 0.1 }, win(false, false)), false);
   assert.equal(S.UPSET_LIMIT, 0.3);
 });
+
+test('1v1-tennisottelu: sarjataulukko ja ranking yhden pelaajan joukkueilla', () => {
+  const log = 'a'.repeat(4 * 6) + 'a'.repeat(4 * 6); // 6–0 6–0
+  const T1 = tour([[M([1], [2], 2, 0, { log })]], {
+    names: ['Antti', 'Pekka'], format: 'tennis', tennisMode: 'fixed', tennis: { sets: 3, games: 6, golden: true, stb: true, entry: 'points' },
+  });
+  const rows = S.computeStandings(T1);
+  assert.deepEqual(rows.map(r => [r.name, r.w, r.l, r.pts]), [['Antti', 1, 0, 12], ['Pekka', 0, 1, 0]]);
+  assert.equal(S.winnerName(T1, rows), 'Antti');
+  const R = S.rateTours([T1]);
+  const r = n => R.get(n.toLowerCase()).r;
+  assert.ok(Number.isFinite(r('Antti')) && r('Antti') > 1000);
+  assert.equal(r('Antti') - 1000, 1000 - r('Pekka'));
+});
