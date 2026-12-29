@@ -499,3 +499,54 @@ test('1v1-tennisottelu: sarjataulukko ja ranking yhden pelaajan joukkueilla', ()
   assert.ok(Number.isFinite(r('Antti')) && r('Antti') > 1000);
   assert.equal(r('Antti') - 1000, 1000 - r('Pekka'));
 });
+
+/* ---------- head-to-head ---------- */
+test('head-to-head: vastakkain, samassa parissa ja turnaukset (käsin laskettu)', () => {
+  // 1 Antti, 2 Pekka, 3 Juha, 4 Mikko; vertailu Antti (a) – Mikko (b)
+  const t1 = tour([[M([1, 2], [3, 4], 15, 9)], [M([3, 4], [1, 2], 14, 10)], [M([1, 3], [2, 4], 12, 12)], [M([2, 3], [4, 1], 8, 16)], [M([1, 4], [2, 3], 6, 18)], [M([1, 4], [2, 3], 12, 12)], [M([1, 2], [3, 4], null, null)]]);
+  const H = S.headToHead([t1], 'antti', 'mikko');
+  const { list, ...vs } = H.vs;
+  assert.deepEqual(vs, { g: 3, a: 1, b: 1, d: 1, ptsA: 15 + 10 + 12, ptsB: 9 + 14 + 12, pg: 3 });
+  assert.deepEqual(list.map(x => [x.w, x.score, x.a, x.b]), [['a', '15–9', [1, 2], [3, 4]], ['b', '10–14', [1, 2], [3, 4]], [null, '12–12', [1, 3], [2, 4]]]);
+  assert.equal(list[0].h, t1);
+  assert.deepEqual(H.mates, { g: 3, w: 1, d: 1, l: 1, diff: 8 - 12 + 0, pg: 3 });
+  // Antti 15+10+12+16+6+12 = 71, Mikko 9+14+12+16+6+12 = 69
+  assert.deepEqual(H.tours, { n: 1, a: 1, b: 0, tied: 0 });
+});
+
+test('head-to-head on symmetrinen: pelaajien järjestyksen vaihto kääntää luvut', () => {
+  const t1 = tour([[M([1, 2], [3, 4], 15, 9)], [M([3, 4], [1, 2], 20, 4)], [M([1, 4], [2, 3], 16, 8)]]);
+  const x = S.headToHead([t1], 'antti', 'mikko'), y = S.headToHead([t1], 'mikko', 'antti');
+  assert.deepEqual([x.vs.a, x.vs.b, x.vs.ptsA, x.vs.ptsB], [y.vs.b, y.vs.a, y.vs.ptsB, y.vs.ptsA]);
+  assert.deepEqual(x.mates, y.mates);
+  assert.deepEqual([x.tours.a, x.tours.b], [y.tours.b, y.tours.a]);
+  assert.deepEqual(y.vs.list.map(m => m.score), ['9–15', '20–4']);
+});
+
+test('head-to-head: tunnus on nimi, joten eri id:t eri turnauksissa kelpaavat; puuttuva pelaaja ohitetaan', () => {
+  const t1 = tour([[M([1, 2], [3, 4], 15, 9)]]);
+  const t2 = tour([[M([1, 2], [3, 4], 15, 9)]], { id: 't2', names: ['Mikko', 'Juha', 'ANTTI', 'Pekka'] });
+  const t3 = tour([[M([1, 2], [3, 4], 15, 9)]], { id: 't3', names: ['Antti', 'Juha', 'Pekka', 'Olli'] });
+  const t4 = tour([[M([1, 2], [3, 4], 15, 9)]], { id: 't4', names: ['Mikko', 'Juha', 'Pekka', 'Olli'] });
+  const H = S.headToHead([t1, t2, t3, t4], 'antti', 'mikko');
+  assert.deepEqual([H.vs.g, H.vs.a, H.vs.b, H.tours.n, H.tours.a, H.tours.b], [2, 1, 1, 2, 1, 1]);
+  assert.deepEqual(H.vs.list.map(x => x.h.id), ['t1', 't2'], 'vanhin ensin');
+});
+
+test('head-to-head: toinen tauolla ei ole yhteinen ottelu, sama sija lasketaan erikseen', () => {
+  const names = ['Antti', 'Pekka', 'Juha', 'Mikko', 'Olli'];
+  const t1 = tour([[M([1, 2], [3, 5], 15, 9)], [M([4, 2], [3, 5], 15, 9)]], { names });
+  const H = S.headToHead([t1], 'antti', 'mikko');
+  assert.deepEqual([H.vs.g, H.mates.g], [0, 0]);
+  assert.deepEqual(H.tours, { n: 1, a: 0, b: 0, tied: 1 });
+});
+
+test('head-to-head: loppuottelu lasketaan otteluihin muttei turnauksiin, eikä tennis pisteisiin', () => {
+  const love = w => w.repeat(4 * 6);
+  const opts = { id: 'f', finalOf: 't1', format: 'tennis', tennisMode: 'fixed', tennis: { sets: 1, games: 6, golden: true, stb: true, entry: 'points' } };
+  const f1 = tour([[M([1, 2], [3, 4], 0, 1, { log: love('b') })]], opts), f2 = tour([[M([4, 1], [2, 3], 1, 0, { log: love('a') })]], opts);
+  const H = S.headToHead([f1, f2], 'antti', 'mikko');
+  assert.deepEqual([H.vs.g, H.vs.b, H.vs.ptsA, H.vs.ptsB, H.vs.pg, H.vs.list[0].score], [1, 1, 0, 0, 0, '0–6']);
+  assert.deepEqual(H.mates, { g: 1, w: 1, d: 0, l: 0, diff: 0, pg: 0 });
+  assert.equal(H.tours.n, 0);
+});

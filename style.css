@@ -18,6 +18,7 @@
   --gold: #d4a017;
   --silver: #9aa3a8;
   --bronze: #b87333;
+  --series-b: #c2560c; /* vertailukaavion toinen pelaaja; ensimmäinen = --accent */
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -35,6 +36,7 @@
   --topbar-line: #24242a;
   --open-bg: #3a2a08;
   --open-fg: #ffcf70;
+  --series-b: #d9772b;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -284,7 +286,31 @@ table.matrix .small { line-height: 1.1; margin-top: 2px; }
 .chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .chart .dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .chart .endlabel { fill: var(--text); font-size: 13px; font-weight: 700; }
-.chart .tip { position: absolute; transform: translate(-50%, -100%); background: var(--text); color: var(--card); font-size: .8rem; padding: 4px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none; }
+.chart .tip { position: absolute; transform: translate(-50%, -100%); background: var(--text); color: var(--card); font-size: .8rem; padding: 4px 8px; border-radius: 6px; white-space: pre; pointer-events: none; }
+.chart .line.s-b { stroke: var(--series-b); }
+.chart .dot.s-b { fill: var(--series-b); }
+.chart .met { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.chart .xhair { stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: .85rem; margin-bottom: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 16px; height: 3px; border-radius: 2px; background: var(--accent); }
+.legend i.s-b { background: var(--series-b); }
+/* head-to-head-vertailu */
+.cmp-head, .cmp-score { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; text-align: center; overflow-wrap: anywhere; }
+.cmp-head > div { align-self: stretch; justify-content: center; display: flex; flex-direction: column; background: var(--input); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.cmp-head .plink { text-align: center; font-weight: 700; min-height: 32px; }
+.cmp-score { font-weight: 600; }
+.cmp-score b { font-size: 2.1rem; line-height: 1.1; white-space: nowrap; }
+.cmp-game { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: .9rem; overflow-wrap: anywhere; }
+.cmp-game > :first-child { grid-column: 1 / -1; }
+.cmp-game > :last-child { text-align: right; }
+.cmp-game .w { font-weight: 700; color: var(--accent); }
+.cmp-list { display: grid; gap: 6px; }
+.cmp-list button { display: flex; justify-content: space-between; align-items: center; min-height: 44px; text-align: left; }
+.cmp-list button[hidden] { display: none; }
+.cmp-table summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--muted); font-size: .9rem; }
+.duo button.info { display: flex; flex-direction: column; align-items: flex-start; text-align: left; font: inherit; color: inherit; }
+.duo .go { color: var(--accent); font-weight: 600; margin-top: 4px; }
 
 /* ---------- ennätykset ja saavutukset ---------- */
 .badges { font-size: .85rem; letter-spacing: 1px; white-space: nowrap; }

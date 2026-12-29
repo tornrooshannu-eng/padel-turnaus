@@ -62,6 +62,7 @@ const defaultState = () => ({
   playerOpen: null,          // pelaajakortti
   playerFilter: null,
   playerBack: 'players',
+  cmp: null,                 // vertailu: { a, b, filter, back: { page, … } } (a, b = pelaajien avaimet)
   seasonYear: null,          // kauden pistepörssin vuosi
   seed: 'random',            // Mexicanon 1. kierros: random | rating
   schedule: null,            // Americano: koko ohjelma etukäteen
@@ -239,12 +240,13 @@ document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => {
 });
 
 function render() {
-  const tab = state.page === 'player' ? 'players' : state.page === 'stats' && state.statsBack === 'reports' ? 'reports' : state.page;
+  const tab = state.page === 'player' || state.page === 'compare' ? 'players' : state.page === 'stats' && state.statsBack === 'reports' ? 'reports' : state.page;
   document.querySelectorAll('[data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === tab));
   if (state.page === 'stats') renderStats();
   else if (state.page === 'reports') renderReports();
   else if (state.page === 'players') renderPlayers();
   else if (state.page === 'player') renderPlayer();
+  else if (state.page === 'compare') renderCompare();
   else if (state.page === 'history') renderHistory();
   else if (state.phase === 'setup') renderSetup();
   else renderPlay();
@@ -2183,6 +2185,7 @@ function renderPlayers() {
   app.innerHTML = `
   <section class="card">
     <h2>🏅 Ranking</h2>
+    ${list.length > 1 ? '<button id="cmpOpenBtn" style="width:100%;margin-bottom:10px">⚔️ Vertaa pelaajia</button>' : ''}
     <p class="muted small" style="margin-top:0">Ranking lasketaan kaikista pelatuista otteluista. Kaikki aloittavat ${RATING_START}:sta. Voitto vahvempaa paria vastaan nostaa enemmän, ja myös voiton marginaali vaikuttaa. Napauta pelaajaa nähdäksesi pelaajakortin.</p>
     ${list.length ? `
     <table class="stats">
@@ -2191,6 +2194,8 @@ function renderPlayers() {
     </table>` : '<p class="muted" style="margin:0">Ei vielä pelattuja turnauksia.</p>'}
   </section>
   ${recordsHtml(ach)}`;
+  const cb = document.getElementById('cmpOpenBtn');
+  if (cb) cb.onclick = () => openComparePicker(null);
 }
 
 /* Viivakaavio (yksi sarja): SVG, kosketus/hover näyttää arvon. */
@@ -2221,17 +2226,19 @@ function lineChart(points, { invert = false, yMin, yMax, fmt = v => v, label }) 
 }
 function bindCharts() {
   app.querySelectorAll('.chart').forEach(ch => {
-    const pts = JSON.parse(ch.dataset.points), tip = ch.querySelector('.tip'), svg = ch.querySelector('svg');
+    const pts = JSON.parse(ch.dataset.points), tip = ch.querySelector('.tip'), svg = ch.querySelector('svg'), xh = ch.querySelector('.xhair');
     const show = ev => {
       const rect = svg.getBoundingClientRect();
       const fx = ((ev.touches ? ev.touches[0].clientX : ev.clientX) - rect.left) / rect.width;
       let best = pts[0]; for (const p of pts) if (Math.abs(p.x - fx) < Math.abs(best.x - fx)) best = p;
       tip.hidden = false; tip.textContent = best.t;
-      tip.style.left = Math.min(Math.max(best.x * rect.width, 60), rect.width - 60) + 'px';
+      const half = Math.max(60, tip.offsetWidth / 2);
+      tip.style.left = Math.min(Math.max(best.x * rect.width, half), rect.width - half) + 'px';
+      if (xh) { xh.setAttribute('x1', best.x * svg.viewBox.baseVal.width); xh.setAttribute('x2', best.x * svg.viewBox.baseVal.width); xh.style.display = ''; }
       tip.style.top = (best.y * rect.height - 8) + 'px';
     };
     ch.addEventListener('pointermove', show); ch.addEventListener('pointerdown', show);
-    ch.addEventListener('pointerleave', () => { tip.hidden = true; });
+    ch.addEventListener('pointerleave', () => { tip.hidden = true; if (xh) xh.style.display = 'none'; });
   });
 }
 
@@ -2260,6 +2267,9 @@ function renderPlayer() {
   const maxOf = Math.max(4, ...st.tours.map(t => t.of));
   const ach = computeAchievements(), achP = ach.players.get(key);
   const underdog = showPred() && achP ? achP.underdogWins : 0;
+  // napautus avaa vertailun tähän pelaajaan
+  const duo = (label, p) => p ? `<button class="info" data-cmp="${esc(p.key)}"><span class="kl">${label}</span><b>${esc(p.name)}</b><span class="small">${pct(p.w, p.g)} voittoja · ${p.g} ottelua</span><span class="small go">Vertaa →</span></button>`
+    : `<div class="info"><div class="kl">${label}</div>–</div>`;
   app.innerHTML = `
   <div class="actions" style="margin:0 0 12px"><button id="backBtn">← Takaisin</button></div>
   <section class="card">
@@ -2278,14 +2288,15 @@ function renderPlayer() {
       <button data-pfilter="" class="${filter ? '' : 'on'}">Kaikki</button>
       ${seriesIds.map(id => `<button data-pfilter="${id}" class="${filter === id ? 'on' : ''}">${esc(seriesById(id).name)}</button>`).join('')}
     </div>` : ''}
+    ${rp && ratings.size > 1 ? '<button id="cmpBtn" style="width:100%;margin-top:10px">⚔️ Vertaa</button>' : ''}
   </section>
   ${badgesHtml(ach, key)}
   ${nT ? `
   <section class="card">
     <h2>Parhaat kumppanit ja vastustajat</h2>
     <div class="duo">
-      <div class="info"><div class="kl">🤝 Paras pari</div>${bestP ? `<b>${esc(bestP.name)}</b><div class="small">${pct(bestP.w, bestP.g)} voittoja · ${bestP.g} ottelua</div>` : '–'}</div>
-      <div class="info"><div class="kl">😤 Vaikein vastustaja</div>${worstO ? `<b>${esc(worstO.name)}</b><div class="small">${pct(worstO.w, worstO.g)} voittoja · ${worstO.g} ottelua</div>` : '–'}</div>
+      ${duo('🤝 Paras pari', bestP)}
+      ${duo('😤 Vaikein vastustaja', worstO)}
     </div>
     <p class="section-label" style="margin-top:14px">Parina</p>
     <div class="scroll-x"><table class="stats">
@@ -2315,9 +2326,240 @@ function renderPlayer() {
     </button>`).join('')}
   </section>` : '<section class="card"><p class="muted" style="margin:0">Ei vielä pelattuja turnauksia.</p></section>'}`;
   document.getElementById('backBtn').onclick = () => { state.page = state.playerBack && state.playerBack !== 'player' ? state.playerBack : 'players'; save(); render(); window.scrollTo(0, 0); };
+  const cmpb = document.getElementById('cmpBtn');
+  if (cmpb) cmpb.onclick = () => openComparePicker(key, filter);
+  app.querySelectorAll('[data-cmp]').forEach(b => b.onclick = () => openCompare(key, b.dataset.cmp, filter));
   app.querySelectorAll('[data-pfilter]').forEach(b => b.onclick = () => { state.playerFilter = b.dataset.pfilter || null; save(); render(); });
   app.querySelectorAll('[data-openh]').forEach(b => b.onclick = () => { state.page = 'history'; state.historyOpen = b.dataset.openh; save(); render(); window.scrollTo(0, 0); });
   bindCharts();
+}
+
+/* ---------- head-to-head: kahden pelaajan vertailu (laskenta stats.js:ssä) ---------- */
+function openCompare(a, b, filter = null) {
+  if (state.page !== 'compare') {
+    // paluu samaan näkymään; pelaajakortti muistaa oman paluunsa (ei silmukkaa vertailun ja kortin välillä)
+    state.cmp = { back: state.page === 'player'
+      ? { page: 'player', playerOpen: state.playerOpen, playerFilter: state.playerFilter, playerBack: state.playerBack === 'compare' ? 'players' : state.playerBack }
+      : { page: state.page } };
+  }
+  Object.assign(state.cmp, { a, b, filter });
+  state.page = 'compare';
+  save(); render(); window.scrollTo(0, 0);
+}
+/* Pelaajan valinta vertailuun. first = jo valittu pelaaja (avain) tai null, jolloin valitaan molemmat. */
+function openComparePicker(first, filter = null) {
+  const list = [...computeRatings().values()].sort((a, b) => byName(a.name, b.name));
+  const draw = () => {
+    const f = list.find(p => p.key === first);
+    picker.innerHTML = `
+    <div class="dlg">
+      <div class="dlg-head">
+        <h2 id="pickerTitle">⚔️ ${f ? `${esc(f.name)} vs …` : 'Vertaa pelaajia'}</h2>
+        <button class="icon" id="cpClose" aria-label="Sulje">✕</button>
+      </div>
+      <div class="dlg-body">
+        <p class="section-label">${f ? 'Valitse vertailtava pelaaja' : 'Valitse ensimmäinen pelaaja'}</p>
+        <input id="cpSearch" type="text" placeholder="Hae nimellä" aria-label="Hae pelaajaa nimellä" autocomplete="off" style="width:100%;margin-bottom:8px">
+        <div class="cmp-list">${list.filter(p => p.key !== first).map(p => `<button data-cpick="${esc(p.key)}"><span>${esc(p.name)}</span><span class="muted small">${Math.round(p.r)}</span></button>`).join('')}</div>
+        <p id="cpNone" class="muted" hidden>Ei hakua vastaavia pelaajia.</p>
+      </div>
+    </div>`;
+    document.getElementById('cpClose').onclick = closePicker;
+    const s = document.getElementById('cpSearch');
+    s.oninput = () => {
+      const q = nameKey(s.value.trim()); let n = 0;
+      picker.querySelectorAll('[data-cpick]').forEach(b => { b.hidden = !b.dataset.cpick.includes(q); if (!b.hidden) n++; });
+      document.getElementById('cpNone').hidden = n > 0;
+    };
+    picker.querySelectorAll('[data-cpick]').forEach(b => b.onclick = () => {
+      if (!first) { first = b.dataset.cpick; return draw(); }
+      closePicker(); openCompare(first, b.dataset.cpick, filter);
+    });
+  };
+  draw();
+  if (typeof picker.showModal === 'function') picker.showModal(); else picker.setAttribute('open', '');
+}
+
+/* Vertailun tiedot näkymälle, tekstille ja kuvalle. null = pelaajaa ei löydy historiasta. */
+function compareData() {
+  const c = state.cmp, ratings = computeRatings();
+  const A = c && ratings.get(c.a), B = c && ratings.get(c.b);
+  if (!A || !B) return null;
+  const both = finishedTours().filter(h => [A, B].every(x => h.players.some(p => nameKey(p.name) === x.key)));
+  const seriesIds = [...new Set(both.map(h => h.seriesId).filter(id => id && seriesById(id)))];
+  const filter = seriesIds.includes(c.filter) ? c.filter : null;
+  const inSeries = h => !filter || h.seriesId === filter;
+  const H = headToHead(both.filter(inSeries), A.key, B.key);
+  // rankingkaavio: kaikki turnaukset, joissa ainakin toinen pelasi
+  const metIn = new Set(H.vs.list.map(x => x.h.id));
+  const at = (P, h) => { const e = P.hist.find(x => x.tid === h.id); return e ? Math.round(e.r) : null; };
+  const chart = finishedTours().filter(inSeries).map(h => ({ date: h.date, a: at(A, h), b: at(B, h), met: metIn.has(h.id) })).filter(x => x.a !== null || x.b !== null);
+  return { A, B, H, chart, seriesIds, filter };
+}
+const signed = v => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toLocaleString('fi-FI', { maximumFractionDigits: 1 })}`;
+const matesPct = t => `${Math.round(100 * t.w / t.g)} %`;
+const NO_GAMES = 'Ei vielä yhteisiä otteluita';
+// Kumpi sijoittui useammin paremmin, esim. "Mikko edellä 8/12 turnauksessa"
+function toursText({ A, B, H }) {
+  const t = H.tours;
+  if (t.a === t.b) return `Tasan: kumpikin edellä ${t.a}/${t.n} turnauksessa`;
+  return `${(t.a > t.b ? A : B).name} edellä ${Math.max(t.a, t.b)}/${t.n} turnauksessa`;
+}
+
+/* Kahden pelaajan ranking samassa kaaviossa. Pystyviiva ja vinoneliö = pelasivat vastakkain. */
+function compareChart({ A, B, chart }) {
+  if (chart.length < 2) return '<p class="muted small">Kaavio näkyy, kun pelattuja turnauksia on vähintään kaksi.</p>';
+  const W = 340, HH = 224, L = 40, R = 44, T = 24, Bm = 54;
+  const vals = chart.flatMap(p => [p.a, p.b]).filter(v => v !== null);
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const x = i => L + (W - L - R) * (i / (chart.length - 1)), y = v => T + (HH - T - Bm) * (1 - (v - lo) / span);
+  const series = k => chart.map((p, i) => ({ i, v: p[k] })).filter(p => p.v !== null);
+  const last = { a: series('a').at(-1), b: series('b').at(-1) };
+  // loppuarvo viivan oikealle puolelle; kesken kaaviota päättyvän viivan arvo sen viereen poispäin viivasta
+  const end = chart.length - 1, ends = { a: y(last.a.v) + 4, b: y(last.b.v) + 4 };
+  if (last.a.i === end && last.b.i === end && Math.abs(ends.a - ends.b) < 15) {
+    const mid = (ends.a + ends.b) / 2, d = last.a.v >= last.b.v ? -7.5 : 7.5;
+    ends.a = mid + d; ends.b = mid - d;
+  }
+  const draw = k => {
+    const pts = series(k), e = last[k], prev = pts.at(-2), below = prev && prev.v > e.v;
+    return `<path d="${pts.map((p, n) => `${n ? 'L' : 'M'}${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ')}" class="line s-${k}"/>
+      ${pts.map(p => `<circle cx="${x(p.i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${p === e ? 5.5 : 4}" class="dot s-${k}"/>`).join('')}
+      ${e.i === end ? `<text x="${W - R + 10}" y="${ends[k].toFixed(1)}" class="endlabel">${e.v}</text>`
+        : `<text x="${x(e.i).toFixed(1)}" y="${(y(e.v) + (below ? 19 : -11)).toFixed(1)}" text-anchor="middle" class="endlabel">${e.v}</text>`}`;
+  };
+  const base = HH - Bm + 26;
+  return `
+  <div class="legend"><span><i class="s-a"></i>${esc(A.name)}</span><span><i class="s-b"></i>${esc(B.name)}</span>${chart.some(p => p.met) ? '<span class="muted">◆ pelasivat vastakkain</span>' : ''}</div>
+  <div class="chart" data-points='${esc(JSON.stringify(chart.map((p, i) => ({ x: x(i) / W, y: Math.min(...[p.a, p.b].filter(v => v !== null).map(y)) / HH,
+    t: [fmtShort(p.date), p.a !== null ? `${A.name}: ${p.a}` : '', p.b !== null ? `${B.name}: ${p.b}` : '', p.met ? '◆ vastakkain' : ''].filter(Boolean).join('\n') }))))}'>
+    <svg viewBox="0 0 ${W} ${HH}" role="img" aria-label="Ranking ajan mittaan: ${esc(A.name)} ja ${esc(B.name)}">
+      ${[...new Set([lo, Math.round((lo + hi) / 2), hi])].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" class="ax">${v}</text>`).join('')}
+      ${chart.map((p, i) => p.met ? `<line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${base}" class="met"/><text x="${x(i)}" y="${base + 5}" text-anchor="middle" class="ax">◆</text>` : '').join('')}
+      <line y1="${T - 6}" y2="${HH - Bm}" class="xhair" style="display:none"/>
+      ${draw('b')}${draw('a')}
+      <text x="${L}" y="${HH - 6}" class="ax">${esc(fmtShort(chart[0].date))}</text><text x="${W - R}" y="${HH - 6}" text-anchor="end" class="ax">${esc(fmtShort(chart.at(-1).date))}</text>
+    </svg>
+    <div class="tip" hidden></div>
+  </div>
+  <details class="cmp-table"><summary>▾ Näytä taulukkona</summary>
+    <div class="scroll-x"><table class="stats">
+      <thead><tr><th>Päivä</th><th>${esc(A.name)}</th><th>${esc(B.name)}</th></tr></thead>
+      <tbody>${[...chart].reverse().map(p => `<tr><td>${esc(fmtShort(p.date))}${p.met ? ' ◆' : ''}</td><td>${p.a ?? '–'}</td><td>${p.b ?? '–'}</td></tr>`).join('')}</tbody>
+    </table></div>
+  </details>`;
+}
+
+function renderCompare() {
+  const D = compareData();
+  const back = () => {
+    const b = (state.cmp && state.cmp.back) || { page: 'players' };
+    Object.assign(state, b); state.cmp = null; // paluutieto sisältää myös pelaajakortin tilan
+    save(); render(); window.scrollTo(0, 0);
+  };
+  if (!D) {
+    app.innerHTML = `<div class="actions" style="margin:0 0 12px"><button id="backBtn">← Takaisin</button></div>
+    <section class="card"><p class="muted" style="margin:0">Vertailun pelaajia ei löydy historiasta.</p></section>`;
+    document.getElementById('backBtn').onclick = back;
+    return;
+  }
+  const { A, B, H, seriesIds, filter } = D, { vs, mates, tours } = H;
+  const team = (h, ids) => ids.map(id => esc(nameIn(h.players, id))).join(' &amp; ');
+  const shared = vs.g || mates.g;
+  app.innerHTML = `
+  <div class="actions" style="margin:0 0 12px"><button id="backBtn">← Takaisin</button></div>
+  <section class="card">
+    <h2>⚔️ Vertailu</h2>
+    <div class="cmp-head">
+      <div><b>${playerLink(A.name)}</b><span class="kv">${Math.round(A.r)}</span><span class="kl">Ranking</span></div>
+      <span class="muted">vs</span>
+      <div><b>${playerLink(B.name)}</b><span class="kv">${Math.round(B.r)}</span><span class="kl">Ranking</span></div>
+    </div>
+    ${seriesIds.length ? `
+    <div class="seg" style="margin-top:10px">
+      <button data-cfilter="" class="${filter ? '' : 'on'}">Kaikki</button>
+      ${seriesIds.map(id => `<button data-cfilter="${id}" class="${filter === id ? 'on' : ''}">${esc(seriesById(id).name)}</button>`).join('')}
+    </div>` : ''}
+    <button id="cmpOther" style="width:100%;margin-top:10px">Vaihda vertailtava pelaaja</button>
+  </section>
+  <section class="card">
+    <h2>Vastakkain</h2>
+    ${vs.g ? `
+    <div class="cmp-score" aria-label="Voitot: ${esc(A.name)} ${vs.a}, ${esc(B.name)} ${vs.b}"><span>${esc(A.name)}</span><b>${vs.a} – ${vs.b}</b><span>${esc(B.name)}</span></div>
+    <p class="muted small" style="text-align:center;margin:4px 0 0">${kpl(vs.g, 'ottelu', 'ottelua')}${vs.d ? ` · ${kpl(vs.d, 'tasapeli', 'tasapeliä')}` : ''}${vs.pg ? ` · pisteet yhteensä ${vs.ptsA}–${vs.ptsB}` : ''}</p>
+    <p class="section-label" style="margin-top:14px">${vs.g > 5 ? 'Viimeiset 5 ottelua' : 'Ottelut'}</p>
+    ${vs.list.slice(-5).reverse().map(x => `
+    <div class="cmp-game"><span class="muted small">${esc(fmtShort(x.h.date))}</span><span class="${x.w === 'a' ? 'w' : ''}">${team(x.h, x.a)}</span><b>${esc(x.score)}</b><span class="${x.w === 'b' ? 'w' : ''}">${team(x.h, x.b)}</span></div>`).join('')}` : `<p class="muted" style="margin:0">${NO_GAMES}</p>`}
+  </section>
+  <section class="card">
+    <h2>Samassa parissa</h2>
+    ${mates.g ? `
+    <div class="kpis">
+      <div><span class="kv">${mates.g}</span><span class="kl">Ottelut</span></div>
+      <div><span class="kv">${matesPct(mates)}</span><span class="kl">Voitto-%</span></div>
+      <div><span class="kv">${mates.pg ? signed(mates.diff / mates.pg) : '–'}</span><span class="kl">Piste-ero / ottelu</span></div>
+    </div>
+    <p class="muted small" style="margin:8px 0 0">${kpl(mates.w, 'voitto', 'voittoa')}, ${mates.d ? `${kpl(mates.d, 'tasapeli', 'tasapeliä')}, ` : ''}${kpl(mates.l, 'tappio', 'tappiota')}</p>` : `<p class="muted" style="margin:0">${NO_GAMES}</p>`}
+  </section>
+  <section class="card">
+    <h2>Turnaukset</h2>
+    ${tours.n ? `<p style="margin:0"><b>${esc(toursText(D))}</b></p>
+    <p class="muted small" style="margin:4px 0 0">Parempi sijoitus: ${esc(A.name)} ${tours.a}, ${esc(B.name)} ${tours.b}${tours.tied ? `, sama sija ${tours.tied}` : ''}. Loppuottelut eivät ole mukana.</p>` : '<p class="muted" style="margin:0">Ei vielä yhteisiä turnauksia</p>'}
+  </section>
+  <section class="card">
+    <h2>📈 Ranking ajan mittaan</h2>
+    ${compareChart(D)}
+  </section>
+  ${shared || tours.n ? '<div class="actions"><button id="cmpShare" class="primary big">📤 Jaa vertailu</button></div>' : ''}`;
+  document.getElementById('backBtn').onclick = back;
+  document.getElementById('cmpOther').onclick = () => openComparePicker(A.key, filter);
+  app.querySelectorAll('[data-cfilter]').forEach(b => b.onclick = () => { state.cmp.filter = b.dataset.cfilter || null; save(); render(); });
+  const sh = document.getElementById('cmpShare');
+  if (sh) sh.onclick = () => openShare('Jaa vertailu', compareText(D), () => compareImage(D), 'padel-vertailu');
+  bindCharts();
+}
+
+/* Jaettavan vertailun rivit: [otsikko, teksti] (sama sisältö tekstissä ja kuvassa) */
+function compareRows(D) {
+  const { vs, mates, tours } = D.H;
+  return [
+    ['Vastakkain', vs.g ? `${vs.a}–${vs.b}${vs.d ? ` (${kpl(vs.d, 'tasapeli', 'tasapeliä')})` : ''} · ${kpl(vs.g, 'ottelu', 'ottelua')}` : NO_GAMES],
+    ['Samassa parissa', mates.g ? `${matesPct(mates)} voittoja · ${kpl(mates.g, 'ottelu', 'ottelua')}` : NO_GAMES],
+    ['Turnaukset', tours.n ? toursText(D) : 'Ei vielä yhteisiä turnauksia'],
+    ['Ranking', `${Math.round(D.A.r)} – ${Math.round(D.B.r)}`],
+  ];
+}
+const compareScope = D => D.filter ? seriesById(D.filter).name : 'Kaikki turnaukset';
+const compareText = D => [`⚔️ *${D.A.name} vs ${D.B.name}*`, compareScope(D), '', ...compareRows(D).map(([k, v]) => `${k}: ${v}`)].join('\n');
+function compareImage(D) {
+  const W = 1080, PAD = 64, HEAD = 250, ROW = 130, rows = compareRows(D), H = HEAD + 230 + rows.length * ROW + 90;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const font = (w, px) => `${w} ${px}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+  const fit = (text, max) => { let t = text; while (t.length > 1 && g.measureText(t).width > max) t = t.slice(0, -1); return t === text ? t : t.slice(0, -1) + '…'; };
+  g.fillStyle = '#eaf2fc'; g.fillRect(0, 0, W, H);
+  const grad = g.createLinearGradient(0, 0, W, HEAD);
+  grad.addColorStop(0, '#1849b8'); grad.addColorStop(.55, '#1d63e0'); grad.addColorStop(1, '#1393d8');
+  g.fillStyle = grad; g.fillRect(0, 0, W, HEAD - 40);
+  g.fillStyle = '#ffffff'; g.font = font(800, 58); g.fillText('⚔️ Vertailu', PAD, 104);
+  g.font = font(500, 34); g.fillText(fit(compareScope(D), W - 2 * PAD), PAD, 160);
+  const top = HEAD - 10;
+  g.beginPath(); g.roundRect ? g.roundRect(PAD - 24, top, W - 2 * PAD + 48, H - top - 80, 28) : g.rect(PAD - 24, top, W - 2 * PAD + 48, H - top - 80); g.fill();
+  // nimet ja keskinäiset voitot
+  const vs = D.H.vs;
+  g.textAlign = 'center'; g.fillStyle = '#12233d';
+  g.font = font(800, 96); g.fillText(vs.g ? `${vs.a} – ${vs.b}` : 'vs', W / 2, top + 150);
+  g.font = font(700, 40);
+  g.fillText(fit(D.A.name, 310), PAD + 150, top + 135); g.fillText(fit(D.B.name, 310), W - PAD - 150, top + 135);
+  g.textAlign = 'left';
+  rows.forEach(([k, v], i) => {
+    const y = top + 230 + i * ROW;
+    g.fillStyle = '#d3e0f1'; g.fillRect(PAD, y - 14, W - 2 * PAD, 2);
+    g.fillStyle = '#586a84'; g.font = font(600, 28); g.fillText(k, PAD, y + 34);
+    g.fillStyle = '#12233d'; g.font = font(700, 38); g.fillText(fit(v, W - 2 * PAD), PAD, y + 84);
+  });
+  g.fillStyle = '#586a84'; g.font = font(500, 28); g.fillText('Padel-turnaus', PAD, H - 30);
+  return new Promise(res => c.toBlob(res, 'image/png'));
 }
 
 /* ---------- ennätykset ja saavutukset ---------- */
