@@ -649,7 +649,7 @@ function gamesListHtml() {
 const allGamesHtml = () => `
   <details class="all-games card" id="allGames" ${allGamesOpen ? 'open' : ''}>
     <summary>Kaikki ottelut <span class="muted small" id="gamesCount">${gamesCount()}</span></summary>
-    <p class="muted small">Pelit voi pelata missä järjestyksessä tahansa. Etsi pelattu ottelu ja napauta sitä, niin voit syöttää tuloksen.</p>
+    <p class="muted small">Pelit voi pelata missä järjestyksessä tahansa. Etsi pelattu ottelu ja napauta sitä, niin voit syöttää tuloksen. Jos pelattua kokoonpanoa ei löydy, avaa pelattu kierros ja paina "Vaihda pelaajat".</p>
     <div id="gamesList">${gamesListHtml()}</div>
   </details>`;
 // Seuraava kierros -painike vapaassa järjestyksessä: hyppää seuraavaan keskeneräiseen, myös kesken jättäen
@@ -760,6 +760,7 @@ function matchesHtml() {
     <h2>${single ? (state.finalOf ? '🎾 Loppuottelu' : '🎾 Ottelu') : fixed ? `🎾 ${state.finalOf ? 'Loppuottelu' : 'Ottelu'} ${ri + 1} / ${state.rounds.length}` : `Kierros ${ri + 1} / ${Math.max(state.roundsTarget, state.rounds.length)}`}</h2>
     ${matches}
     ${byes}
+    ${free ? '<button id="lineupBtn">🔁 Vaihda pelaajat</button>' : ''}
     <p class="muted small">${ten && tcfg(state).entry !== 'points'
       ? 'Kirjoita kunkin erän pelit (esim. 6–4). Kesken olevan erän voi kirjata tilanteena (esim. 3–2). Tulokset tallentuvat automaattisesti.'
       : ten
@@ -825,6 +826,8 @@ function bindMatches() {
       if (inp) inp.focus({ preventScroll: true });
     };
   }
+  const lub = document.getElementById('lineupBtn');
+  if (lub) lub.onclick = () => openLineupDialog(ri);
   const csb = document.getElementById('cancelStartBtn');
   if (csb) csb.onclick = () => {
     if (state.rounds.some(r => r.matches.some(hasAnyScore))) return render(); // toinen puhelin ehti syöttää tuloksen
@@ -1141,6 +1144,68 @@ function startFinal(h, top, cfg) {
     schedule: [{ matches: [{ court: 1, a: [1, 4], b: [2, 3], sa: null, sb: null }], byes: [] }],
   });
   addRound();
+}
+
+/* Kierroksen kokoonpanon korjaus (Americano): kaksi napautusta vaihtaa pelaajien paikat.
+   Pelaamattomat kierrokset voi samalla arpoa uudelleen, jotta parit jakautuvat tasaisesti. */
+const lineupKey = r => JSON.stringify([r.matches.map(m => [m.a, m.b]), r.byes]);
+function openLineupDialog(ri) {
+  const orig = lineupKey(state.rounds[ri]), tid = state.tid;
+  const swaps = [];
+  let draft = state.rounds[ri], sel = null, redraw = true;
+  // lukitut: korjattava kierros ja kierrokset, joilla on jo tuloksia
+  const locked = () => state.rounds.map((r, i) => i === ri || r.matches.some(hasAnyScore));
+  const draw = () => {
+    const open = locked().filter(l => !l).length, changed = lineupKey(draft) !== orig;
+    const pb = id => `<button type="button" class="pslot ${sel === id ? 'on' : ''}" data-slot="${id}" aria-pressed="${sel === id}">${esc(nameOf(id))}</button>`;
+    picker.innerHTML = `
+    <div class="dlg">
+      <div class="dlg-head">
+        <h2 id="pickerTitle">🔁 Kierros ${ri + 1}: pelaajat</h2>
+        <button class="icon" id="luClose" aria-label="Sulje">✕</button>
+      </div>
+      <div class="dlg-body" id="luBody">
+        <p class="muted small" style="margin-top:0">${sel === null ? 'Napauta kahta pelaajaa, niin he vaihtavat paikkaa.' : `Valittu: <b>${esc(nameOf(sel))}</b>. Napauta pelaajaa, jonka kanssa paikka vaihdetaan.`}</p>
+        ${draft.matches.map(m => `
+        <p class="section-label">Kenttä ${m.court}${isScored(m, state) ? ` · tulos ${m.sa}–${m.sb}` : ''}</p>
+        <div class="lineup"><div>${m.a.map(pb).join('')}</div><span class="muted small">vs</span><div>${m.b.map(pb).join('')}</div></div>`).join('')}
+        ${draft.byes.length ? `<p class="section-label">Tauolla</p><div class="lineup-byes">${draft.byes.map(pb).join('')}</div>` : ''}
+        ${open ? `
+        <label class="setting"><input type="checkbox" id="luRedraw" ${redraw ? 'checked' : ''}> <span>Arvo pelaamattomat kierrokset uudelleen
+          <span class="muted small">(${open} kpl). Parit jakautuvat tasaisesti myös vaihdon jälkeen. Poista valinta, jos seuraavaa kierrosta jo pelataan.</span></span></label>` : ''}
+        <p id="luErr" class="err" role="alert"></p>
+      </div>
+      <div class="dlg-foot"><button id="luSave" class="primary big" ${changed ? '' : 'disabled'}>Tallenna</button></div>
+    </div>`;
+    document.getElementById('luClose').onclick = closePicker;
+    const cb = document.getElementById('luRedraw');
+    if (cb) cb.onchange = () => { redraw = cb.checked; };
+    picker.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => {
+      const id = +b.dataset.slot;
+      if (sel === null) sel = id;
+      else {
+        if (sel !== id) { swaps.push([sel, id]); draft = swapPlayers(draft, sel, id); }
+        sel = null;
+      }
+      draw();
+      const f = picker.querySelector(`[data-slot="${id}"]`); if (f) f.focus();
+    });
+    document.getElementById('luSave').onclick = () => {
+      // toinen puhelin on voinut muuttaa turnausta ikkunan ollessa auki
+      if (state.tid !== tid || !state.rounds[ri] || lineupKey(state.rounds[ri]) !== orig) {
+        document.getElementById('luErr').textContent = 'Kierros muuttui toisella puhelimella. Sulje ikkuna ja yritä uudelleen.';
+        return;
+      }
+      const lock = locked();
+      state.rounds[ri] = swaps.reduce((r, [x, y]) => swapPlayers(r, x, y), state.rounds[ri]);
+      if (redraw && lock.includes(false)) state.rounds = redrawRounds(state.players.map(p => p.id), state.rounds, lock);
+      // ohjelma vastaamaan korjattuja kierroksia (ilman tuloksia)
+      if (state.schedule) state.schedule = copyRounds(state.rounds.slice(0, state.schedule.length)).map(r => ({ ...r, matches: r.matches.map(m => ({ ...m, sa: null, sb: null })) }));
+      save(); closePicker();
+    };
+  };
+  draw();
+  if (typeof picker.showModal === 'function') picker.showModal(); else picker.setAttribute('open', '');
 }
 
 /* Joukkueiden vaihto lennossa (tennisottelu / loppuottelu, 4 pelaajaa).

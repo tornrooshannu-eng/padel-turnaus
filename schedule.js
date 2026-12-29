@@ -94,13 +94,14 @@ function americanoRound(ids, rounds, restarts = 60, rnd = Math.random) {
 
 /* Koko Americano-ohjelma etukäteen: useita yrityksiä, paras talteen.
    Tavoite: jokainen pelaa jokaisen kanssa parina, tauot tasan, vastustajat tasaisesti.
-   opts: budgetMs = hakuaika, now = kello (ms), rnd = satunnaisluvut; testeissä toistettavat. */
-function americanoSchedule(ids, R, { budgetMs = 1500, now = () => performance.now(), rnd = Math.random } = {}) {
+   opts: budgetMs = hakuaika, now = kello (ms), rnd = satunnaisluvut; testeissä toistettavat.
+   base = jo lukitut kierrokset, jotka otetaan huomioon jaossa; palautetaan vain uudet R kierrosta. */
+function americanoSchedule(ids, R, { budgetMs = 1500, now = () => performance.now(), rnd = Math.random, base = [] } = {}) {
   const n = ids.length, allPairs = n * (n - 1) / 2;
   const t0 = now();
   let best = null, bestScore = -Infinity;
   for (let attempt = 0; attempt === 0 || now() - t0 < budgetMs; attempt++) {
-    const rounds = [];
+    const rounds = [...base];
     for (let r = 0; r < R; r++) rounds.push(americanoRound(ids, rounds, 12, rnd));
     const { partner, opp } = pairCounts(rounds);
     const b = new Map(ids.map(id => [id, 0]));
@@ -109,9 +110,9 @@ function americanoSchedule(ids, R, { budgetMs = 1500, now = () => performance.no
     const oppMax = Math.max(0, ...opp.values());
     const score = partner.size * 1000 - byeSpread * 100 - oppMax;
     if (score > bestScore) { bestScore = score; best = rounds; }
-    if (partner.size === Math.min(allPairs, R * courtsFor(n) * 2) && byeSpread <= 1 && oppMax <= 2) break;
+    if (partner.size === Math.min(allPairs, rounds.length * courtsFor(n) * 2) && byeSpread <= 1 && oppMax <= 2) break;
   }
-  return best;
+  return best.slice(base.length);
 }
 
 /* ---------- Mexicano: kierros annetusta järjestyksestä (sarjataulukko), kentittäin 1+4 vs 2+3 ----------
@@ -139,7 +140,21 @@ function nextOpenRound(done, from) {
   return -1;
 }
 
+/* ---------- kokoonpanon korjaus ----------
+   Pelaajat x ja y vaihtavat paikkaa kierroksella (kentällä tai tauolla), joten jokainen on mukana täsmälleen kerran.
+   Tulokset pysyvät paikoillaan. Palauttaa uuden kierroksen. */
+function swapPlayers(round, x, y) {
+  const sw = ids => ids.map(id => id === x ? y : id === y ? x : id);
+  return { ...round, matches: round.matches.map(m => ({ ...m, a: sw(m.a), b: sw(m.b) })), byes: sw(round.byes) };
+}
+/* Arvo kierrokset uudelleen niiltä osin kuin locked[i] on epätosi. Lukitut säilyvät paikoillaan ja vaikuttavat jakoon. */
+function redrawRounds(ids, rounds, locked, opts) {
+  const base = rounds.filter((r, i) => locked[i]);
+  const fresh = americanoSchedule(ids, rounds.length - base.length, { ...opts, base });
+  return rounds.map((r, i) => locked[i] ? r : fresh.shift());
+}
+
 // Stryker disable next-line all: Node-vienti, selaimessa ei käytössä
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { courtsFor, roundsFor, shuffle, pickByes, pairCounts, americanoRound, americanoSchedule, mexicanoRound, fillRounds, nextOpenRound };
+  module.exports = { courtsFor, roundsFor, shuffle, pickByes, pairCounts, americanoRound, americanoSchedule, mexicanoRound, fillRounds, nextOpenRound, swapPlayers, redrawRounds };
 }
