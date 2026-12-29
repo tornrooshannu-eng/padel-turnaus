@@ -547,10 +547,23 @@ function startTournament() {
 }
 
 /* Tennisasetukset (aloitusnäkymä ja loppuottelun valintaikkuna) */
-function tennisSettingsHtml(cfg) {
+/* final = loppuottelun asetukset: lisäksi valinta erän ja tiebreakin välillä (cfg.tb) */
+function tennisSettingsHtml(cfg, final = false) {
   const b = (k, v, label) => `<button type="button" data-tset="${k}" data-tval="${v}" class="${cfg[k] === v ? 'on' : ''}">${label}</button>`;
-  return `
-    <p class="section-label">Tuloksen kirjaus</p>
+  if (final && cfg.tb) return `
+    <p class="section-label">Pelimuoto</p>
+    <div class="seg">${b('tb', 0, 'Erä')}${b('tb', 7, 'Tiebreak 7')}${b('tb', 10, 'Tiebreak 10')}</div>
+    <p class="section-label" style="margin-top:10px">Tuloksen kirjaus</p>
+    <div class="seg">${b('entry', 'sets', 'Lopputulos')}${b('entry', 'points', 'Piste kerrallaan')}</div>
+    <p class="section-label" style="margin-top:10px">Tiebreakit</p>
+    <div class="seg">${b('sets', 1, '1 tiebreak')}${b('sets', 3, 'Paras 3:sta')}</div>
+    <p class="muted small" style="margin-bottom:0">Erän sijaan pelataan tiebreak ${cfg.tb} pisteeseen. Voittoon tarvitaan kahden pisteen ero, esim. ${cfg.tb}–${cfg.tb - 3} tai ${cfg.tb + 2}–${cfg.tb}.
+      ${cfg.entry === 'points' ? 'Jokainen piste napautetaan.' : 'Kirjataan vain tiebreakin pisteet.'}</p>`;
+  return `${final ? `
+    <p class="section-label">Pelimuoto</p>
+    <div class="seg">${b('tb', 0, 'Erä')}${b('tb', 7, 'Tiebreak 7')}${b('tb', 10, 'Tiebreak 10')}</div>
+    <p class="section-label" style="margin-top:10px">Tuloksen kirjaus</p>` : `
+    <p class="section-label">Tuloksen kirjaus</p>`}
     <div class="seg">${b('entry', 'sets', 'Erätulokset')}${b('entry', 'points', 'Piste kerrallaan')}</div>
     <p class="muted small" style="margin:6px 0 0">${cfg.entry === 'points' ? 'Jokainen piste napautetaan (15–30–40), pelit ja erät lasketaan automaattisesti.' : 'Kirjataan vain erien lopputulokset, esim. 6–4. Nopein tapa.'}</p>
     <p class="section-label" style="margin-top:10px">Erät</p>
@@ -570,6 +583,7 @@ function bindTennisSettings(root, cfg, onChange) {
   root.querySelectorAll('[data-tset]').forEach(btn => btn.onclick = () => {
     const v = btn.dataset.tval;
     cfg[btn.dataset.tset] = v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
+    if (btn.dataset.tset === 'tb' && cfg.tb && cfg.sets === 3 && !btn.classList.contains('on')) cfg.sets = 1; // tiebreak-muodossa oletus yksi tiebreak
     onChange();
   });
 }
@@ -938,18 +952,22 @@ function bindMatches() {
 
 /* ---------- tennisottelu: tulostaulu + pistelaskuri ---------- */
 /* Erätulostila: vain erien lopputulokset (esim. 6–4), ei pisteitä. Kesken olevan erän voi kirjata tilanteena (esim. 3–2). */
+// Tulostaulukon sarakkeen nimi, syötteen yläraja ja esimerkkitulokset (tiebreak erän sijaan: cfg.tb)
+const setColName = (cfg, i) => cfg.tb ? (cfg.sets === 3 ? `TB ${i + 1}` : 'Tiebreak') : pointSet(cfg, i) ? 'STB' : 'Erä ' + (i + 1);
+const setMax = (cfg, i) => pointSet(cfg, i) ? 99 : cfg.games + 1;
+const setsExample = cfg => cfg.tb ? `esim. ${cfg.tb}–${cfg.tb - 3} tai ${cfg.tb + 2}–${cfg.tb}` : `esim. ${cfg.games}–${cfg.games - 2}, ${cfg.games + 1}–${cfg.games - 1} tai ${cfg.games + 1}–${cfg.games}`;
+const tbStatus = (cfg, r) => cfg.tb ? `Tiebreak ${cfg.tb} pisteeseen${cfg.sets === 3 ? ` · erät ${r.sw[0]}–${r.sw[1]}` : ''}` : 'Erät 1–1 · supertiebreak 10 pisteeseen';
 function tennisSetsStatus(m) {
   const cfg = tcfg(state), { r, w } = tennisOutcome(m);
   if (r.winner) return `🏆 Ottelu päättyi ${tennisScoreText(r, r.winner === 'b')}`;
   if (m.end) return `⏹ Lopetettu tilanteessa ${tennisScoreText({ sets: shownSets(r) }) || '0–0'}${w ? '' : ' · tasan'}`;
-  if (!m.log) return `Kirjaa erien tulokset, esim. ${cfg.games}–${cfg.games - 2}.${cfg.sets === 3 && cfg.stb ? ' Supertiebreak (STB) pisteinä, esim. 10–8.' : ''}`;
-  return r.stb ? `Erät 1–1 · supertiebreak 10 pisteeseen` : `Erät ${r.sw[0]}–${r.sw[1]}${r.ga || r.gb ? ` · erä ${r.sets.length + 1} kesken ${r.ga}–${r.gb}` : ''}`;
+  if (!m.log) return cfg.tb ? `Kirjaa tiebreakin pisteet, ${setsExample(cfg)}.` : `Kirjaa erien tulokset, esim. ${cfg.games}–${cfg.games - 2}.${cfg.sets === 3 && cfg.stb ? ' Supertiebreak (STB) pisteinä, esim. 10–8.' : ''}`;
+  return r.stb ? tbStatus(cfg, r) : `Erät ${r.sw[0]}–${r.sw[1]}${r.ga || r.gb ? ` · erä ${r.sets.length + 1} kesken ${r.ga}–${r.gb}` : ''}`;
 }
 function tennisSetsHtml(m, mi, extra = '') {
   const cfg = tcfg(state), { r, w } = tennisOutcome(m);
   const ended = !!m.end && !r.winner;
   const shown = shownSets(r);
-  const stbCol = i => cfg.sets === 3 && cfg.stb && i === 2;
   const val = (i, sd) => { const s = shown[i]; if (!s) return ''; return s.stb ? s.tb[sd] : sd ? s.b : s.a; };
   const names = ids => ids.map(id => esc(nameOf(id))).join(' &amp; ');
   const win = r.winner || (ended ? w : null);
@@ -958,10 +976,10 @@ function tennisSetsHtml(m, mi, extra = '') {
       ${activeCourts() > 1 ? `<div class="court">Kenttä ${m.court}</div>` : ''}
       ${extra}
       <table class="setgrid">
-        <thead><tr><th></th>${Array.from({ length: cfg.sets }, (_, i) => `<th>${stbCol(i) ? 'STB' : 'Erä ' + (i + 1)}</th>`).join('')}</tr></thead>
+        <thead><tr><th></th>${Array.from({ length: cfg.sets }, (_, i) => `<th>${setColName(cfg, i)}</th>`).join('')}</tr></thead>
         <tbody>
           ${[0, 1].map(sd => `<tr class="${win === (sd ? 'b' : 'a') ? 'win' : ''}"><td class="names">${win === (sd ? 'b' : 'a') ? '🏆 ' : ''}${names(sd ? m.b : m.a)}</td>${Array.from({ length: cfg.sets }, (_, i) =>
-            `<td><input type="number" inputmode="numeric" min="0" max="${stbCol(i) ? 99 : cfg.games + 1}" data-sm="${mi}" data-set="${i}" data-sd="${sd}" value="${val(i, sd)}" ${ended ? 'disabled' : ''} aria-label="${stbCol(i) ? 'Supertiebreak' : 'Erä ' + (i + 1)}, ${names(sd ? m.b : m.a)}"></td>`).join('')}</tr>`).join('')}
+            `<td><input type="number" inputmode="numeric" min="0" max="${setMax(cfg, i)}" data-sm="${mi}" data-set="${i}" data-sd="${sd}" value="${val(i, sd)}" ${ended ? 'disabled' : ''} aria-label="${setColName(cfg, i)}, ${names(sd ? m.b : m.a)}"></td>`).join('')}</tr>`).join('')}
         </tbody>
       </table>
       <div class="tstatus" data-sst="${mi}">${tennisSetsStatus(m)}</div>
@@ -986,7 +1004,7 @@ function bindSetInputs(cur) {
       }
       const log = list.length ? setsToLog(list, cfg, true) : '';
       if (log === null) {
-        err.textContent = `Erä ${list.length}: ${list[list.length - 1].join('–')} ei ole mahdollinen tulos (esim. ${cfg.games}–${cfg.games - 2}, ${cfg.games + 1}–${cfg.games - 1} tai ${cfg.games + 1}–${cfg.games}).`;
+        err.textContent = `${setColName(cfg, list.length - 1)}: ${list[list.length - 1].join('–')} ei ole mahdollinen tulos (${setsExample(cfg)}).`;
         return;
       }
       err.textContent = '';
@@ -1022,7 +1040,7 @@ function tennisMatchHtml(m, mi, extra = '') {
   const golden = !ended && cfg.golden && !r.tb && r.pts[0] === 3 && r.pts[1] === 3;
   const status = r.winner ? `Ottelu päättyi ${tennisScoreText(r, r.winner === 'b')}`
     : ended ? `⏹ Lopetettu tilanteessa ${tennisScoreText({ sets: shownSets(r) }) || '0–0'}${ow ? '' : ' · tasan'}`
-    : r.stb ? '🔥 Supertiebreak – 10 pisteeseen'
+    : r.stb ? (cfg.tb ? `🔥 ${tbStatus(cfg, r)}` : '🔥 Supertiebreak – 10 pisteeseen')
     : r.tb ? `Tiebreak – 7 pisteeseen · erä ${r.sets.length + 1}`
     : golden ? '⚡ Kultainen piste – seuraava piste ratkaisee'
     : `Erä ${r.sets.length + 1}${cfg.sets === 3 ? ` · erät ${r.sw[0]}–${r.sw[1]}` : ''}`;
@@ -1039,7 +1057,7 @@ function tennisMatchHtml(m, mi, extra = '') {
       </div>`}
       <div class="tfoot">
         ${ended ? (state.shownRound >= state.rounds.length - 1 ? `<button data-tresume="${mi}">▶ Jatka ottelua</button>` : '') : `<button data-tundo="${mi}" ${m.log ? '' : 'disabled'}>↶ Peru piste</button>`}
-        <button data-tedit="${mi}">✏️ Erätulokset</button>
+        <button data-tedit="${mi}">✏️ ${cfg.tb ? 'Pisteet' : 'Erätulokset'}</button>
       </div>
     </div>`;
 }
@@ -1055,18 +1073,18 @@ function openSetsDialog(ri, mi) {
   picker.innerHTML = `
   <div class="dlg">
     <div class="dlg-head">
-      <h2 id="pickerTitle">✏️ Erätulokset</h2>
+      <h2 id="pickerTitle">✏️ ${cfg.tb ? 'Tiebreakin pisteet' : 'Erätulokset'}</h2>
       <button class="icon" id="seClose" aria-label="Sulje">✕</button>
     </div>
     <form class="dlg-body" id="seForm">
       <table class="setgrid">
-        <thead><tr><th></th>${Array.from({ length: nSets }, (_, i) => `<th>${cfg.sets === 3 && cfg.stb && i === 2 ? 'STB' : 'Erä ' + (i + 1)}</th>`).join('')}</tr></thead>
+        <thead><tr><th></th>${Array.from({ length: nSets }, (_, i) => `<th>${setColName(cfg, i)}</th>`).join('')}</tr></thead>
         <tbody>
           ${[0, 1].map(side => `<tr><td class="names">${names(side ? m.b : m.a)}</td>${Array.from({ length: nSets }, (_, i) =>
-            `<td><input type="number" inputmode="numeric" min="0" max="${cfg.sets === 3 && cfg.stb && i === 2 ? 99 : cfg.games + 1}" data-set="${i}" data-sd="${side}" value="${val(i, side)}" aria-label="Erä ${i + 1}"></td>`).join('')}</tr>`).join('')}
+            `<td><input type="number" inputmode="numeric" min="0" max="${setMax(cfg, i)}" data-set="${i}" data-sd="${side}" value="${val(i, side)}" aria-label="${setColName(cfg, i)}"></td>`).join('')}</tr>`).join('')}
         </tbody>
       </table>
-      <p class="muted small">Syötä pelatut erät, esim. ${cfg.games}–${cfg.games - 2}. Tiebreak-erä on ${cfg.games + 1}–${cfg.games}${cfg.sets === 3 && cfg.stb ? ', supertiebreak (STB) pisteinä, esim. 10–8' : ''}. Kesken jääneen erän voi jättää tyhjäksi. Tallennus korvaa pistelaskurin tilanteen.</p>
+      <p class="muted small">${cfg.tb ? `Syötä tiebreakin pisteet, ${setsExample(cfg)}. Tallennus korvaa pistelaskurin tilanteen.` : `Syötä pelatut erät, esim. ${cfg.games}–${cfg.games - 2}. Tiebreak-erä on ${cfg.games + 1}–${cfg.games}${cfg.sets === 3 && cfg.stb ? ', supertiebreak (STB) pisteinä, esim. 10–8' : ''}. Kesken jääneen erän voi jättää tyhjäksi. Tallennus korvaa pistelaskurin tilanteen.`}</p>
       <p id="seErr" class="err" role="alert"></p>
       <div class="btnrow">
         <button type="submit" class="primary">Tallenna</button>
@@ -1093,7 +1111,7 @@ function openSetsDialog(ri, mi) {
       list.push([a, b]);
     }
     const log = setsToLog(list, cfg);
-    if (log === null) { document.getElementById('seErr').textContent = `Tulos ei ole mahdollinen näillä säännöillä. Tarkista erät (esim. ${cfg.games}–${cfg.games - 2}, ${cfg.games + 1}–${cfg.games - 1} tai ${cfg.games + 1}–${cfg.games}).`; return; }
+    if (log === null) { document.getElementById('seErr').textContent = `Tulos ei ole mahdollinen näillä säännöillä. Tarkista ${cfg.tb ? 'pisteet' : 'erät'} (${setsExample(cfg)}).`; return; }
     setMatchLog(m, log); save(); closePicker();
   };
 }
@@ -1155,7 +1173,7 @@ function openFinalDialog(hid) {
           <div style="margin:6px 0">vs</div>
           <b>${esc(top[1].name)} &amp; ${esc(top[2].name)}</b><div class="muted small">2. ja 3.</div>
         </div>
-        ${tennisSettingsHtml(cfg)}
+        ${tennisSettingsHtml(cfg, true)}
       </div>
       <div class="dlg-foot"><button id="foStart" class="primary big">▶ Aloita loppuottelu</button></div>
     </div>`;
@@ -2524,7 +2542,7 @@ function seasonImage(S) {
 
 /* ---------- tulosten jakaminen (teksti WhatsAppiin, kuva) ---------- */
 const fmtName = f => f === "americano" ? "Americano" : f === "tennis" ? "Tennis" : "Mexicano";
-const tennisDesc = cfg => [cfg.sets === 3 ? "paras 3:sta" : "1 erä", cfg.games === 4 ? "4 pelin erät" : "", cfg.golden && cfg.entry === "points" ? "kultainen piste" : "", cfg.sets === 3 && cfg.stb ? "supertiebreak" : ""].filter(Boolean).join(" · ");
+const tennisDesc = cfg => cfg.tb ? [cfg.sets === 3 ? "paras 3:sta" : "", `tiebreak ${cfg.tb} pisteeseen`].filter(Boolean).join(" · ") : [cfg.sets === 3 ? "paras 3:sta" : "1 erä", cfg.games === 4 ? "4 pelin erät" : "", cfg.golden && cfg.entry === "points" ? "kultainen piste" : "", cfg.sets === 3 && cfg.stb ? "supertiebreak" : ""].filter(Boolean).join(" · ");
 // Turnausmuoto kuvauksena: "Americano · 24 p" tai "🎾 Loppuottelu · paras 3:sta · kultainen piste"
 const fmtFormat = T => isTennis(T)
   ? `🎾 ${T.finalOf ? "Loppuottelu" : T.tennisMode === "fixed" ? "Tennisottelu" : "Tennis, vaihtuvat parit"} · ${tennisDesc(tcfg(T))}`

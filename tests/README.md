@@ -18,16 +18,16 @@ Ajo kestää noin puolitoista minuuttia. Raportti: `reports/mutation/mutation.ht
 
 | Tiedosto | Pistemäärä | Selvinneet |
 |---|---|---|
-| `tennis.js` (tennispisteet) | 94 % | 26, kaikki ekvivalentteja |
+| `tennis.js` (tennispisteet, myös loppuottelun tiebreak-muoto) | 94,6 % | 23, kaikki ekvivalentteja |
 | `stats.js` (sarjataulukko, sijat, ranking, otteluennuste) | 99,7 % | 1, ekvivalentti |
 
 Ekvivalentti mutantti ei muuta toimintaa, joten mikään testi ei voi huomata sitä. Selvinneet on todettu
 ekvivalenteiksi vertaamalla niitä alkuperäiseen koodiin kaikilla erätulosyhdistelmillä, satunnaisilla
 pistelokeilla ja satunnaisilla turnaushistorioilla. Ne kertovat päällekkäisestä koodista:
 
-- `tennisReplay`: alkuarvot asetetaan kahdesti (rivit 16–18), ja supertiebreakin oma haara (rivi 29)
+- `tennisReplay`: alkuarvot asetetaan kahdesti (rivit 19–21), ja supertiebreakin oma haara (rivi 32)
   tuottaa saman tuloksen kuin tavallinen tiebreak-haara.
-- `setsToLog`: erävertailu ja pistelokin pituuden tarkistus (rivit 83–88) hylkäävät osin samat tapaukset.
+- `setsToLog`: erävertailu ja pistelokin pituuden tarkistus (rivit 86–91) hylkäävät osin samat tapaukset.
 - `tennisMatchText`: lopetusmerkintä ei vaikuta tulostekstiin, vain voittajaan.
 - `stats.js`: `matchResult`-funktion nollalla jakamisen suoja.
 

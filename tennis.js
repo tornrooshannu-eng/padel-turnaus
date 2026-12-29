@@ -6,22 +6,25 @@
    Ottelun kulku tallennetaan pistelokina (m.log = 'abba…', a/b = kumpi joukkue voitti pisteen).
    Kaikki muu (pelit, erät, voittaja) lasketaan lokista, joten peruminen on vain viimeisen merkin poisto.
    Valmiissa ottelussa m.sa / m.sb = voitetut erät. */
-const TENNIS_DEFAULT = { sets: 3, games: 6, golden: true, stb: true, entry: 'sets' }; // entry: 'sets' = vain erätulokset, 'points' = piste kerrallaan
+const TENNIS_DEFAULT = { sets: 3, games: 6, golden: true, stb: true, entry: 'sets', tb: 0 }; // entry: 'sets' = vain erätulokset, 'points' = piste kerrallaan
+/* tb (vain loppuottelu): 0 = pelataan erät, 7 / 10 = erän sijaan tiebreak 7 tai 10 pisteeseen (2 pisteen erolla). */
 const isTennis = T => !!T && T.format === 'tennis';
-const tcfg = T => Object.assign({}, TENNIS_DEFAULT, (T && T.tennis) || {});
+const tcfg = T => { const c = Object.assign({}, TENNIS_DEFAULT, (T && T.tennis) || {}); if (!(T && T.finalOf)) c.tb = 0; return c; };
+// Pelataanko erä i pelkkinä pisteinä (tiebreak erän sijaan tai ratkaiseva supertiebreak)
+const pointSet = (cfg, i) => !!cfg.tb || (cfg.sets === 3 && cfg.stb && i === 2);
 
 function tennisReplay(log, cfg) {
   const need = cfg.sets === 3 ? 2 : 1;
   const sets = [], sw = [0, 0];
   let ga = 0, gb = 0, pa = 0, pb = 0, tb = false, stb = false, winner = null, used = 0;
-  const newSet = () => { ga = gb = pa = pb = 0; stb = cfg.sets === 3 && cfg.stb && sw[0] === 1 && sw[1] === 1; tb = stb; };
+  const newSet = () => { ga = gb = pa = pb = 0; stb = pointSet(cfg, sw[0] + sw[1]); tb = stb; };
   newSet();
   for (const ch of String(log || '')) {
     if (winner) break;
     used++;
     if (ch === 'a') pa++; else pb++;
     let g = null;
-    if (tb) { const t = stb ? 10 : 7; if (pa >= t && pa - pb >= 2) g = 'a'; else if (pb >= t && pb - pa >= 2) g = 'b'; }
+    if (tb) { const t = stb ? cfg.tb || 10 : 7; if (pa >= t && pa - pb >= 2) g = 'a'; else if (pb >= t && pb - pa >= 2) g = 'b'; }
     else if (pa >= 4 && (pa - pb >= 2 || cfg.golden)) g = 'a';
     else if (pb >= 4 && (pb - pa >= 2 || cfg.golden)) g = 'b';
     if (!g) continue;
@@ -75,7 +78,7 @@ function setsToLog(list, cfg, partial = false) {
   const game = w => w.repeat(4), pt = w => w;
   let log = '';
   list.forEach(([x, y], i) => {
-    if (cfg.sets === 3 && cfg.stb && i === 2) log += alt(x, y, pt);
+    if (pointSet(cfg, i)) log += alt(x, y, pt);
     else if (Math.max(x, y) === cfg.games + 1 && Math.min(x, y) === cfg.games) log += alt(cfg.games, cfg.games, game) + (x > y ? alt(7, 0, pt) : alt(0, 7, pt));
     else log += alt(x, y, game);
   });
@@ -102,5 +105,5 @@ const tennisMatchText = (m, T, flip) => { const { r } = tennisResult(m.log, !!m.
 
 // Stryker disable next-line all: Node-vienti, selaimessa ei käytössä
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { TENNIS_DEFAULT, isTennis, tcfg, tennisReplay, tennisPointLabels, setText, tennisScoreText, shownSets, setsToLog, tennisResult, tennisMatchText };
+  module.exports = { TENNIS_DEFAULT, isTennis, tcfg, pointSet, tennisReplay, tennisPointLabels, setText, tennisScoreText, shownSets, setsToLog, tennisResult, tennisMatchText };
 }
