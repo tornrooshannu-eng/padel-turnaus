@@ -231,3 +231,82 @@ test('Americano-ohjelma: haku ei lopu ennen kuin kaikki parit on saatu mukaan', 
     assert.ok(calls >= 20, `seed ${seed}: haku lopetettiin ${calls} ms:n jälkeen`);
   }
 });
+
+/* ---------- Americanon vapaa pelijärjestys ---------- */
+test('fillRounds: ohjelman puuttuvat kierrokset perään kopioina, avatut säilyvät', () => {
+  const m = (a, b) => ({ matches: [{ court: 1, a, b, sa: null, sb: null }], byes: [] });
+  const schedule = [m([1, 2], [3, 4]), m([1, 3], [2, 4]), m([1, 4], [2, 3])];
+  const played = [{ matches: [{ court: 1, a: [1, 2], b: [3, 4], sa: 15, sb: 9 }], byes: [] }];
+  const r = O.fillRounds(played, schedule);
+  assert.equal(r.length, 3);
+  assert.equal(r[0], played[0], 'kirjattu tulos säilyy');
+  assert.deepEqual(r.slice(1), schedule.slice(1));
+  r[1].matches[0].sa = 10;
+  assert.equal(schedule[1].matches[0].sa, null, 'ohjelma ei muutu tuloksia kirjattaessa');
+  assert.equal(played.length, 1, 'alkuperäinen lista ei muutu');
+  const extra = [...r, m([1, 2], [3, 4])];
+  assert.deepEqual(O.fillRounds(extra, schedule), extra, 'lisäkierros säilyy');
+  assert.deepEqual(O.fillRounds(played, null), played, 'vanha turnaus ilman ohjelmaa');
+  assert.deepEqual(O.fillRounds([], null), [], 'ei ohjelmaa eikä kierroksia');
+});
+
+test('nextOpenRound: seuraava kesken oleva, lopusta alkuun, ei nykyistä', () => {
+  assert.equal(O.nextOpenRound([false, false, false], 0), 1);
+  assert.equal(O.nextOpenRound([false, true, false], 0), 2, 'valmis kierros ohitetaan');
+  assert.equal(O.nextOpenRound([false, false, true], 1), 0, 'jatkaa alusta');
+  assert.equal(O.nextOpenRound([false, true, true], 2), 0);
+  assert.equal(O.nextOpenRound([true, false, true], 1), -1, 'vain nykyinen kesken');
+  assert.equal(O.nextOpenRound([true, true], 0), -1);
+});
+
+/* ---------- kokoonpanon korjaus ---------- */
+test('swapPlayers: paikat vaihtuvat kentällä ja tauolla, tulokset pysyvät, alkuperäinen ei muutu', () => {
+  const r = { matches: [{ court: 1, a: [1, 2], b: [3, 4], sa: 15, sb: 9 }, { court: 2, a: [5, 6], b: [7, 8], sa: null, sb: null }], byes: [9] };
+  const before = JSON.stringify(r);
+  assert.deepEqual(O.swapPlayers(r, 2, 7), { matches: [{ court: 1, a: [1, 7], b: [3, 4], sa: 15, sb: 9 }, { court: 2, a: [5, 6], b: [2, 8], sa: null, sb: null }], byes: [9] });
+  const t = O.swapPlayers(r, 9, 3);
+  assert.deepEqual([t.matches[0].b, t.byes], [[9, 4], [3]]);
+  assert.equal(JSON.stringify(r), before);
+});
+
+test('redrawRounds: lukitut paikoillaan, muut arvotaan ne huomioiden', () => {
+  const ids = [1, 2, 3, 4, 5];
+  const pk = m => [m.a, m.b].map(p => [...p].sort().join('-'));
+  for (let k = 0; k < 20; k++) {
+    const rounds = O.americanoSchedule(ids, 5, { budgetMs: 200 });
+    const locked = [true, false, true, false, false];
+    const out = O.redrawRounds(ids, rounds, locked, { budgetMs: 200 });
+    assert.equal(out.length, 5);
+    assert.equal(out[0], rounds[0]); assert.equal(out[2], rounds[2]);
+    for (const i of [1, 3, 4]) assert.notEqual(out[i], rounds[i]);
+    out.forEach(r => assert.deepEqual([...r.matches.flatMap(m => [...m.a, ...m.b]), ...r.byes].sort(), ids));
+    assert.deepEqual(out.flatMap(r => r.byes).sort(), ids, 'jokainen tauolla kerran');
+    assert.ok(new Set(out.flatMap(r => r.matches.flatMap(pk))).size >= 9, 'parit eivät juuri toistu');
+  }
+});
+
+test('redrawRounds: neljä pelaajaa, väärä ensimmäinen peli → loput parit ilman toistoa', () => {
+  const ids = [1, 2, 3, 4];
+  const rounds = O.americanoSchedule(ids, 3);
+  const first = O.swapPlayers(rounds[0], rounds[0].matches[0].a[1], rounds[0].matches[0].b[0]);
+  const out = O.redrawRounds(ids, [first, rounds[1], rounds[2]], [true, false, false]);
+  const pairs = out.flatMap(r => r.matches.flatMap(m => [m.a, m.b].map(p => [...p].sort().join('-'))));
+  assert.equal(new Set(pairs).size, 6);
+});
+
+test('americanoSchedule base: haku loppuu heti, kun lukitut ja uudet kierrokset yhdessä kattavat kaikki parit', () => {
+  const ids = [1, 2, 3, 4];
+  const base = O.americanoSchedule(ids, 1);
+  let calls = 0;
+  const out = O.americanoSchedule(ids, 2, { base, now: () => ++calls });
+  assert.equal(out.length, 2, 'vain uudet kierrokset');
+  assert.ok(calls <= 3, 'ei käytä koko hakuaikaa');
+});
+
+test('redrawRounds: kun kaikki on lukittu, mitään ei arvota', () => {
+  const ids = [1, 2, 3, 4];
+  const rounds = O.americanoSchedule(ids, 2);
+  let draws = 0;
+  assert.deepEqual(O.redrawRounds(ids, rounds, [true, true], { budgetMs: 0, rnd: () => { draws++; return Math.random(); } }), rounds);
+  assert.equal(draws, 0);
+});

@@ -26,7 +26,8 @@ function computeStandings(T) {
   const s = new Map(), results = []; // results: kirjatut ottelut keskinäisiä otteluita varten
   for (const p of T.players) s.set(p.id, { id: p.id, name: p.name, pts: 0, against: 0, played: 0, w: 0, d: 0, l: 0, byes: 0, setsW: 0, setsL: 0 });
   for (const r of T.rounds) {
-    for (const id of r.byes) if (s.has(id)) s.get(id).byes++;
+    // tauko lasketaan vasta, kun kierrosta on pelattu (Americanossa koko ohjelma on auki alusta asti)
+    if (r.matches.some(m => isScored(m, T))) for (const id of r.byes) if (s.has(id)) s.get(id).byes++;
     for (const m of r.matches) {
       if (!isScored(m, T)) continue;
       let A = m.sa, B = m.sb, cmp = A - B;

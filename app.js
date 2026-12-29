@@ -92,6 +92,7 @@ function migrate() {
   delete state.courts;
   state.players.forEach(p => rememberPlayer(p.name));
   if (state.phase === 'play' && !state.tid) { state.tid = newId(); state.startedAt = new Date().toISOString(); }
+  if (state.phase === 'play') openSchedule();
   save();
 }
 function saveDb() {
@@ -178,6 +179,10 @@ const copyRounds = rounds => (rounds || []).map(r => ({ matches: r.matches.map(c
 /* T = turnaus (nykyinen state tai historiamerkintä): { format, points, tennis, players, rounds } */
 const roundComplete = (r, T = state) => r.matches.every(m => isScored(m, T));
 const finished = () => state.rounds.length >= state.roundsTarget && state.rounds.every(r => roundComplete(r));
+/* Americano: koko ohjelma auki alusta asti, tulokset voi kirjata missä järjestyksessä tahansa */
+const freeOrder = T => T.format === 'americano';
+function openSchedule() { if (freeOrder(state)) state.rounds = fillRounds(state.rounds, state.schedule); }
+const openRoundAfter = ri => nextOpenRound(state.rounds.map(r => roundComplete(r)), ri);
 const hasAnyScore = m => Number.isInteger(m.sa) || !!m.log;
 
 const standings = () => computeStandings(state);
@@ -201,6 +206,7 @@ function addRound() {
   else r = americanoRound(state.players.map(p => p.id), state.rounds); // lisäkierros valmiin ohjelman jälkeen
   state.rounds.push(r);
   state.shownRound = state.rounds.length - 1;
+  openSchedule();
   state.view = 'matches';
   save(); render(); window.scrollTo(0, 0);
 }
@@ -261,7 +267,7 @@ function renderSetup() {
   ${installCardHtml()}
   ${live.map(h => `
   <div class="info install live">
-    <span>🔴 <b>Käynnissä nyt:</b> ${esc(h.seriesId && seriesById(h.seriesId) ? seriesById(h.seriesId).name : fmtName(h.format))} · ${h.players.length} pelaajaa · kierros ${h.rounds.length}/${Math.max(h.roundsTarget || 0, h.rounds.length)}</span>
+    <span>🔴 <b>Käynnissä nyt:</b> ${esc(h.seriesId && seriesById(h.seriesId) ? seriesById(h.seriesId).name : fmtName(h.format))} · ${h.players.length} pelaajaa · ${freeOrder(h) ? `pelattu ${h.rounds.filter(r => roundComplete(r, h)).length}/${Math.max(h.roundsTarget || 0, h.rounds.length)} kierrosta` : `kierros ${h.rounds.length}/${Math.max(h.roundsTarget || 0, h.rounds.length)}`}</span>
     <button class="primary" data-joinlive="${h.id}">Liity</button>
   </div>`).join('')}
   ${series.length ? `
@@ -609,7 +615,7 @@ function renderPlay() {
   const ma = document.getElementById('moreActions');
   if (ma) ma.ontoggle = () => { moreActionsOpen = ma.open; };
   const bmb = document.getElementById('backMatchesBtn');
-  if (bmb) bmb.onclick = () => { state.view = 'matches'; state.shownRound = state.rounds.length - 1; save(); render(); window.scrollTo(0, 0); };
+  if (bmb) bmb.onclick = () => { state.view = 'matches'; if (!freeOrder(state)) state.shownRound = state.rounds.length - 1; save(); render(); window.scrollTo(0, 0); };
 
   app.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { state.view = b.dataset.view; save(); render(); window.scrollTo(0, 0); });
   document.getElementById('resetBtn').onclick = () => {
@@ -626,9 +632,33 @@ function renderPlay() {
 /* Viimeisimmän kierroksen (kiinteillä pareilla ottelun) poisto; näkyy vain viimeistä kierrosta katsottaessa. */
 function undoBtnHtml() {
   const ri = Math.min(state.shownRound, state.rounds.length - 1);
+  if (freeOrder(state) && !state.rounds.some(r => r.matches.some(hasAnyScore))) return '<button id="cancelStartBtn" class="danger">Peru turnauksen aloitus</button>';
   if (ri !== state.rounds.length - 1) return '';
+  if (freeOrder(state) && state.rounds.length <= state.baseTarget) return ''; // ohjelman kierroksia ei poisteta, vain lisäkierros
   if (!fixedT(state)) return `<button id="undoBtn" class="danger">Poista kierros ${ri + 1}</button>`;
   return state.rounds.length > 1 ? `<button id="undoBtn" class="danger">Poista ottelu ${ri + 1}</button>` : '';
+}
+
+/* Kaikki ottelut yhdessä listassa: ottelun napautus avaa sen kierroksen (vapaa pelijärjestys). */
+let allGamesOpen = false;
+const gamesCount = () => { const ms = state.rounds.flatMap(r => r.matches); return `${ms.filter(m => isScored(m, state)).length}/${ms.length} pelattu`; };
+function gamesListHtml() {
+  const nm = ids => ids.map(id => esc(nameOf(id))).join(' &amp; ');
+  return state.rounds.map((r, i) => `
+    <p class="section-label">Kierros ${i + 1}</p>
+    ${r.matches.map((m, mi) => { const s = isScored(m, state), w = matchWinner(m); return `
+    <button class="game ${s ? 'done' : ''}" data-game="${i}-${mi}"><span class="${w === 'a' ? 'w' : ''}">${nm(m.a)}</span><b>${s ? `${m.sa}–${m.sb}` : 'vs'}</b><span class="${w === 'b' ? 'w' : ''}">${nm(m.b)}</span></button>`; }).join('')}`).join('');
+}
+const allGamesHtml = () => `
+  <details class="all-games card" id="allGames" ${allGamesOpen ? 'open' : ''}>
+    <summary>Kaikki ottelut <span class="muted small" id="gamesCount">${gamesCount()}</span></summary>
+    <p class="muted small">Pelit voi pelata missä järjestyksessä tahansa. Etsi pelattu ottelu ja napauta sitä, niin voit syöttää tuloksen. Jos pelattua kokoonpanoa ei löydy, avaa pelattu kierros ja paina "Vaihda pelaajat".</p>
+    <div id="gamesList">${gamesListHtml()}</div>
+  </details>`;
+// Seuraava kierros -painike vapaassa järjestyksessä: hyppää seuraavaan keskeneräiseen, myös kesken jättäen
+function nextFree(ri) {
+  const n = openRoundAfter(ri), c = roundComplete(state.rounds[ri]);
+  return { n, main: c || n < 0, text: n < 0 ? 'Syötä kaikki tulokset' : `Seuraava kierros (K${n + 1}) →` };
 }
 
 /* Koko lopputulos tiiviinä listana (turnauksen päättymisnäkymä). */
@@ -646,7 +676,7 @@ function rankListHtml(T, rows) {
 function matchesHtml() {
   const ri = Math.min(state.shownRound, state.rounds.length - 1);
   const r = state.rounds[ri];
-  const isLast = ri === state.rounds.length - 1;
+  const isLast = ri === state.rounds.length - 1, free = freeOrder(state);
   const chips = state.rounds.map((x, i) =>
     `<button data-round="${i}" class="${i === ri ? 'on' : ''} ${roundComplete(x) ? 'done' : ''}">${fixedT(state) ? 'Ottelu ' : 'K'}${i + 1}</button>`).join('');
   const ten = isTennis(state);
@@ -680,7 +710,7 @@ function matchesHtml() {
   const fixed = ten && state.tennisMode === 'fixed';
   const single = fixed && state.rounds.length === 1;
   let actions = '';
-  if (isLast) {
+  if (isLast || free) {
     if (finished()) {
       const top = standings();
       const fm = single && state.rounds[0].matches[0];
@@ -721,16 +751,19 @@ function matchesHtml() {
       ${single ? '' : `<button id="tableBtn">Näytä lopputulokset</button>${fixed ? '' : '<button id="nextBtn">Pelaa lisäkierros</button>'}`}`;
     } else {
       if (fixed && state.players.length === 4) actions = '<button id="swapBtn">🔄 Vaihda joukkueet</button>';
+      else if (free) { const f = nextFree(ri); actions = `<button id="nextBtn" class="big ${f.main ? 'primary' : ''}" ${f.n < 0 ? 'disabled' : ''}>${f.text}</button>`; }
       else actions = `<button id="nextBtn" class="primary big" ${complete ? '' : 'disabled'}>${complete ? 'Seuraava kierros →' : 'Syötä kaikki tulokset'}</button>`;
       if (ten) actions += `<button id="stopBtn">⏹ Lopeta ${fixed ? (state.finalOf ? 'loppuottelu' : 'ottelu') : 'turnaus'} tähän</button>`;
     }
   }
   return `
   ${single ? '' : `<div class="rounds">${chips}</div>`}
+  ${free ? allGamesHtml() : ''}
   <section class="card">
     <h2>${single ? (state.finalOf ? '🎾 Loppuottelu' : '🎾 Ottelu') : fixed ? `🎾 ${state.finalOf ? 'Loppuottelu' : 'Ottelu'} ${ri + 1} / ${state.rounds.length}` : `Kierros ${ri + 1} / ${Math.max(state.roundsTarget, state.rounds.length)}`}</h2>
     ${matches}
     ${byes}
+    ${free ? '<button id="lineupBtn">🔁 Vaihda pelaajat</button>' : ''}
     <p class="muted small">${ten && tcfg(state).entry !== 'points'
       ? 'Kirjoita kunkin erän pelit (esim. 6–4). Kesken olevan erän voi kirjata tilanteena (esim. 3–2). Tulokset tallentuvat automaattisesti.'
       : ten
@@ -774,8 +807,38 @@ function bindMatches() {
   });
   const next = document.getElementById('nextBtn');
   if (next) next.onclick = () => {
+    if (finished() && !document.getElementById('tableBtn')) return render(); // viimeinen tulos juuri syötetty
+    if (freeOrder(state) && !finished()) {
+      const n = openRoundAfter(ri);
+      if (n >= 0) { state.shownRound = n; save(); render(); window.scrollTo(0, 0); }
+      return;
+    }
     if (finished()) state.roundsTarget = state.rounds.length + 1;
     addRound();
+  };
+  const ag = document.getElementById('allGames');
+  if (ag) {
+    ag.ontoggle = () => { allGamesOpen = ag.open; };
+    ag.onclick = e => {
+      const b = e.target.closest('[data-game]'); if (!b) return;
+      const [gr, gm] = b.dataset.game.split('-').map(Number);
+      allGamesOpen = false; state.shownRound = gr; save(); render();
+      const el = app.querySelectorAll('.match')[gm];
+      if (el) el.scrollIntoView({ block: 'center' });
+      const inp = app.querySelector(`input[data-m="${gm}"][data-side="a"]`);
+      if (inp) inp.focus({ preventScroll: true });
+    };
+  }
+  const lub = document.getElementById('lineupBtn');
+  if (lub) lub.onclick = () => openLineupDialog(ri);
+  const csb = document.getElementById('cancelStartBtn');
+  if (csb) csb.onclick = () => {
+    if (state.rounds.some(r => r.matches.some(hasAnyScore))) return render(); // toinen puhelin ehti syöttää tuloksen
+    if (!confirm('Perutaanko turnauksen aloitus? Tuloksia ei ole vielä syötetty. Pelaajat ja asetukset säilyvät, ja ottelut arvotaan uudelleen seuraavassa aloituksessa.')) return;
+    db.history = db.history.filter(h => h.id !== state.tid);
+    const sid = state.seriesId;
+    endTournament(); state.seriesId = sid;
+    save(); render(); window.scrollTo(0, 0);
   };
   // tennis: piste, peru, erätulokset käsin
   app.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => {
@@ -1086,6 +1149,68 @@ function startFinal(h, top, cfg) {
   addRound();
 }
 
+/* Kierroksen kokoonpanon korjaus (Americano): kaksi napautusta vaihtaa pelaajien paikat.
+   Pelaamattomat kierrokset voi samalla arpoa uudelleen, jotta parit jakautuvat tasaisesti. */
+const lineupKey = r => JSON.stringify([r.matches.map(m => [m.a, m.b]), r.byes]);
+function openLineupDialog(ri) {
+  const orig = lineupKey(state.rounds[ri]), tid = state.tid;
+  const swaps = [];
+  let draft = state.rounds[ri], sel = null, redraw = true;
+  // lukitut: korjattava kierros ja kierrokset, joilla on jo tuloksia
+  const locked = () => state.rounds.map((r, i) => i === ri || r.matches.some(hasAnyScore));
+  const draw = () => {
+    const open = locked().filter(l => !l).length, changed = lineupKey(draft) !== orig;
+    const pb = id => `<button type="button" class="pslot ${sel === id ? 'on' : ''}" data-slot="${id}" aria-pressed="${sel === id}">${esc(nameOf(id))}</button>`;
+    picker.innerHTML = `
+    <div class="dlg">
+      <div class="dlg-head">
+        <h2 id="pickerTitle">🔁 Kierros ${ri + 1}: pelaajat</h2>
+        <button class="icon" id="luClose" aria-label="Sulje">✕</button>
+      </div>
+      <div class="dlg-body" id="luBody">
+        <p class="muted small" style="margin-top:0">${sel === null ? 'Napauta kahta pelaajaa, niin he vaihtavat paikkaa.' : `Valittu: <b>${esc(nameOf(sel))}</b>. Napauta pelaajaa, jonka kanssa paikka vaihdetaan.`}</p>
+        ${draft.matches.map(m => `
+        <p class="section-label">Kenttä ${m.court}${isScored(m, state) ? ` · tulos ${m.sa}–${m.sb}` : ''}</p>
+        <div class="lineup"><div>${m.a.map(pb).join('')}</div><span class="muted small">vs</span><div>${m.b.map(pb).join('')}</div></div>`).join('')}
+        ${draft.byes.length ? `<p class="section-label">Tauolla</p><div class="lineup-byes">${draft.byes.map(pb).join('')}</div>` : ''}
+        ${open ? `
+        <label class="setting"><input type="checkbox" id="luRedraw" ${redraw ? 'checked' : ''}> <span>Arvo pelaamattomat kierrokset uudelleen
+          <span class="muted small">(${open} kpl). Parit jakautuvat tasaisesti myös vaihdon jälkeen. Poista valinta, jos seuraavaa kierrosta jo pelataan.</span></span></label>` : ''}
+        <p id="luErr" class="err" role="alert"></p>
+      </div>
+      <div class="dlg-foot"><button id="luSave" class="primary big" ${changed ? '' : 'disabled'}>Tallenna</button></div>
+    </div>`;
+    document.getElementById('luClose').onclick = closePicker;
+    const cb = document.getElementById('luRedraw');
+    if (cb) cb.onchange = () => { redraw = cb.checked; };
+    picker.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => {
+      const id = +b.dataset.slot;
+      if (sel === null) sel = id;
+      else {
+        if (sel !== id) { swaps.push([sel, id]); draft = swapPlayers(draft, sel, id); }
+        sel = null;
+      }
+      draw();
+      const f = picker.querySelector(`[data-slot="${id}"]`); if (f) f.focus();
+    });
+    document.getElementById('luSave').onclick = () => {
+      // toinen puhelin on voinut muuttaa turnausta ikkunan ollessa auki
+      if (state.tid !== tid || !state.rounds[ri] || lineupKey(state.rounds[ri]) !== orig) {
+        document.getElementById('luErr').textContent = 'Kierros muuttui toisella puhelimella. Sulje ikkuna ja yritä uudelleen.';
+        return;
+      }
+      const lock = locked();
+      state.rounds[ri] = swaps.reduce((r, [x, y]) => swapPlayers(r, x, y), state.rounds[ri]);
+      if (redraw && lock.includes(false)) state.rounds = redrawRounds(state.players.map(p => p.id), state.rounds, lock);
+      // ohjelma vastaamaan korjattuja kierroksia (ilman tuloksia)
+      if (state.schedule) state.schedule = copyRounds(state.rounds.slice(0, state.schedule.length)).map(r => ({ ...r, matches: r.matches.map(m => ({ ...m, sa: null, sb: null })) }));
+      save(); closePicker();
+    };
+  };
+  draw();
+  if (typeof picker.showModal === 'function') picker.showModal(); else picker.setAttribute('open', '');
+}
+
 /* Joukkueiden vaihto lennossa (tennisottelu / loppuottelu, 4 pelaajaa).
    Jos ottelussa on jo pisteitä, se päättyy nykyiseen tilanteeseen ja uusi ottelu alkaa uusilla joukkueilla. */
 function openSwapDialog() {
@@ -1184,12 +1309,31 @@ function refreshRoundStatus(r, ri) {
       el.querySelector('.upset').hidden = !isUpset(preds.get(m), res);
     });
   }
-  if (next && !finished() && ri === state.rounds.length - 1) {
+  if (freeOrder(state)) {
+    document.getElementById('gamesCount').textContent = gamesCount();
+    document.getElementById('gamesList').innerHTML = gamesListHtml();
+    const cs = document.getElementById('cancelStartBtn');
+    if (cs) cs.hidden = state.rounds.some(x => x.matches.some(hasAnyScore));
+    if (next && !finished()) {
+      const f = nextFree(ri);
+      next.disabled = f.n < 0; next.textContent = f.text; next.classList.toggle('primary', f.main);
+    }
+  } else if (next && !finished() && ri === state.rounds.length - 1) {
     const c = roundComplete(r);
     next.disabled = !c;
     next.textContent = c ? 'Seuraava kierros →' : 'Syötä kaikki tulokset';
   }
-  if (finished() && !document.getElementById('tableBtn')) render();
+  if (finished() && !document.getElementById('tableBtn')) {
+    // Tulosnäkymä vasta, kun kentästä poistutaan: muuten kaksinumeroisesta tuloksesta (15) jäisi vain ensimmäinen numero
+    const typing = () => { const ae = document.activeElement; return !!ae && ae.matches('input[data-m]') && ae; };
+    const inp = typing();
+    if (!inp) return render();
+    if (next) { next.disabled = false; next.textContent = 'Näytä lopputulokset →'; next.classList.add('primary'); }
+    if (!inp.dataset.finishing) {
+      inp.dataset.finishing = '1';
+      inp.addEventListener('blur', () => setTimeout(() => { delete inp.dataset.finishing; if (!typing() && finished() && inp.isConnected) render(); }, 0), { once: true });
+    }
+  }
 }
 
 function tableHtml(T, total) {
@@ -1648,13 +1792,15 @@ function mergeCurrent() {
   const h = db.history.find(x => x.id === state.tid);
   if (!h) return false;
   if (roundsKey(h.rounds) === roundsKey(state.rounds) && h.roundsTarget === state.roundsTarget && (h.seriesId || null) === (state.seriesId || null)) return false;
-  const wasLast = state.shownRound >= state.rounds.length - 1;
+  const oldLen = state.rounds.length, wasLast = state.shownRound >= oldLen - 1;
   state.rounds = copyRounds(h.rounds);
   if (h.roundsTarget) state.roundsTarget = h.roundsTarget;
   if (h.baseTarget) state.baseTarget = h.baseTarget;
   if (h.schedule) state.schedule = h.schedule;
   state.seriesId = h.seriesId || null;
-  if (wasLast || state.shownRound > state.rounds.length - 1) state.shownRound = state.rounds.length - 1;
+  openSchedule();
+  // seurataan uutta kierrosta vain, jos sellainen tuli (vapaassa järjestyksessä näkymä ei saa hypätä)
+  if ((wasLast && state.rounds.length > oldLen) || state.shownRound > state.rounds.length - 1) state.shownRound = state.rounds.length - 1;
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* */ }
   return true;
 }
@@ -1742,6 +1888,8 @@ function joinTournament(hid) {
     nextId: Math.max(0, ...h.players.map(p => p.id)) + 1,
     view: 'matches', shownRound: h.rounds.length - 1, page: 'tournament', historyOpen: null,
   });
+  openSchedule();
+  if (freeOrder(state)) state.shownRound = Math.max(0, state.rounds.findIndex(r => !roundComplete(r))); // ensimmäinen kesken oleva kierros
   save(); render(); window.scrollTo(0, 0);
 }
 const liveTournaments = () => db.history.filter(h => !h.finished && h.id !== state.tid &&
@@ -2457,6 +2605,8 @@ function finalText(f) {
   return `${nm(W)} ${tennisMatchText(m, f, w === 'b')} ${nm(L)}`;
 }
 
+// Kesken olevan turnauksen tilanne; vapaassa järjestyksessä kierrokset eivät etene numerojärjestyksessä
+const situationText = (h, played) => freeOrder(h) ? `Tilanne, ${kpl(played, 'kierros', 'kierrosta')} pelattu` : `Tilanne ${played}. kierroksen jälkeen`;
 function resultsText(h) {
   const rows = computeStandings(h);
   const played = h.rounds.filter(r => roundComplete(r, h)).length;
@@ -2469,7 +2619,7 @@ function resultsText(h) {
   ];
   if (single) lines.push('', h.finished ? `🏆 *${finalText(h)}*` : finalText(h));
   else {
-    lines.push(h.finished ? '*Lopputulokset*' : `*Tilanne ${played}. kierroksen jälkeen*`, '');
+    lines.push(h.finished ? '*Lopputulokset*' : `*${situationText(h, played)}*`, '');
     lines.push(...rows.map((r, i) => ten
       ? `${medalEmoji(placeOf(h, rows, i) - 1)} ${r.name} – ${r.w}/${r.played} V · erät ${r.setsW}–${r.setsL} · pelit ${r.pts}–${r.against}`
       : `${medalEmoji(placeOf(h, rows, i) - 1)} ${r.name} – ${r.pts} p (${r.w}/${r.played} V)`));
@@ -2520,7 +2670,7 @@ function resultsImage(h) {
   g.font = font(800, 58); g.fillText(fit('🎾 ' + (s ? s.name : 'Padel ' + fmtName(h.format)), W - 2 * PAD), PAD, 104);
   g.font = font(500, 34); g.fillText(fmtDate(h.date), PAD, 160);
   g.font = font(600, 32); g.globalAlpha = .9;
-  g.fillText(fit(single ? finalText(h) : h.finished ? "Lopputulokset" : `Tilanne ${played}. kierroksen jälkeen`, W - 2 * PAD), PAD, 206); g.globalAlpha = 1;
+  g.fillText(fit(single ? finalText(h) : h.finished ? "Lopputulokset" : situationText(h, played), W - 2 * PAD), PAD, 206); g.globalAlpha = 1;
   // tulosrivit valkoisella kortilla
   const top = HEAD - 10, cardH = rows.length * ROW + 20;
   g.fillStyle = '#ffffff'; g.beginPath(); g.roundRect ? g.roundRect(PAD - 24, top - 10, W - 2 * PAD + 48, cardH, 28) : g.rect(PAD - 24, top - 10, W - 2 * PAD + 48, cardH); g.fill();

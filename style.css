@@ -154,6 +154,23 @@ button:disabled { opacity: .45; cursor: default; }
 .more-actions summary::after { content: '▾'; }
 .more-actions[open] summary::after { content: '▴'; }
 .more-actions .actions { margin-top: 4px; }
+/* Americanon kaikki ottelut: napautus avaa kierroksen */
+.all-games summary { cursor: pointer; font-weight: 600; min-height: 28px; display: flex; align-items: center; justify-content: space-between; gap: 8px; list-style: none; }
+.all-games summary::-webkit-details-marker { display: none; }
+.all-games summary::after { content: '▾'; color: var(--muted); }
+.all-games[open] summary::after { content: '▴'; }
+.all-games summary .small { margin-left: auto; font-weight: 400; }
+.all-games .section-label { margin: 12px 0 4px; }
+.game { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 10px; margin-bottom: 6px; font-size: .9rem; font-weight: 400; }
+.game span { text-align: left; overflow-wrap: anywhere; }
+.game span:last-child { text-align: right; }
+.game .w { font-weight: 700; color: var(--accent); }
+.lineup { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin-bottom: 14px; }
+.lineup > div { display: grid; gap: 6px; }
+.lineup-byes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.pslot { min-height: 44px; overflow-wrap: anywhere; }
+.pslot.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+#lineupBtn { width: 100%; }
 .team input.invalid { border-color: var(--danger); outline-color: var(--danger); }
 .score-err { margin: 4px 0 0; text-align: right; }
 
@@ -349,4 +366,4 @@ table.matrix .small { line-height: 1.1; margin-top: 2px; }
 .pred.done:has(.upset:not([hidden])) { opacity: 1; }
 .court .even { color: var(--accent); text-transform: none; letter-spacing: 0; }
 .setting { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; cursor: pointer; }
-.setting input { width: 22px; height: 22px; accent-color: var(--accent); }
+.setting input { flex: none; width: 22px; height: 22px; accent-color: var(--accent); }
