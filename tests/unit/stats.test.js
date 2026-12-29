@@ -478,3 +478,10 @@ test('ennuste: yllätysvoitto, kun voittajan ennuste oli alle 30 %', () => {
   assert.equal(S.isUpset({ pa: 0.1 }, win(false, false)), false);
   assert.equal(S.UPSET_LIMIT, 0.3);
 });
+
+test('tauko lasketaan vasta pelatulta kierrokselta (koko ohjelma auki)', () => {
+  const m = (sa, sb) => ({ court: 1, a: [1, 2], b: [3, 4], sa, sb });
+  const h = { format: 'americano', points: 24, players: [1, 2, 3, 4, 5].map(id => ({ id, name: 'P' + id })),
+    rounds: [{ matches: [m(14, 10), m(null, null)], byes: [5] }, { matches: [m(null, null)], byes: [5] }] };
+  assert.equal(S.computeStandings(h).find(r => r.id === 5).byes, 1);
+});

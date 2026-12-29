@@ -231,3 +231,30 @@ test('Americano-ohjelma: haku ei lopu ennen kuin kaikki parit on saatu mukaan', 
     assert.ok(calls >= 20, `seed ${seed}: haku lopetettiin ${calls} ms:n jälkeen`);
   }
 });
+
+/* ---------- Americanon vapaa pelijärjestys ---------- */
+test('fillRounds: ohjelman puuttuvat kierrokset perään kopioina, avatut säilyvät', () => {
+  const m = (a, b) => ({ matches: [{ court: 1, a, b, sa: null, sb: null }], byes: [] });
+  const schedule = [m([1, 2], [3, 4]), m([1, 3], [2, 4]), m([1, 4], [2, 3])];
+  const played = [{ matches: [{ court: 1, a: [1, 2], b: [3, 4], sa: 15, sb: 9 }], byes: [] }];
+  const r = O.fillRounds(played, schedule);
+  assert.equal(r.length, 3);
+  assert.equal(r[0], played[0], 'kirjattu tulos säilyy');
+  assert.deepEqual(r.slice(1), schedule.slice(1));
+  r[1].matches[0].sa = 10;
+  assert.equal(schedule[1].matches[0].sa, null, 'ohjelma ei muutu tuloksia kirjattaessa');
+  assert.equal(played.length, 1, 'alkuperäinen lista ei muutu');
+  const extra = [...r, m([1, 2], [3, 4])];
+  assert.deepEqual(O.fillRounds(extra, schedule), extra, 'lisäkierros säilyy');
+  assert.deepEqual(O.fillRounds(played, null), played, 'vanha turnaus ilman ohjelmaa');
+  assert.deepEqual(O.fillRounds([], null), [], 'ei ohjelmaa eikä kierroksia');
+});
+
+test('nextOpenRound: seuraava kesken oleva, lopusta alkuun, ei nykyistä', () => {
+  assert.equal(O.nextOpenRound([false, false, false], 0), 1);
+  assert.equal(O.nextOpenRound([false, true, false], 0), 2, 'valmis kierros ohitetaan');
+  assert.equal(O.nextOpenRound([false, false, true], 1), 0, 'jatkaa alusta');
+  assert.equal(O.nextOpenRound([false, true, true], 2), 0);
+  assert.equal(O.nextOpenRound([true, false, true], 1), -1, 'vain nykyinen kesken');
+  assert.equal(O.nextOpenRound([true, true], 0), -1);
+});

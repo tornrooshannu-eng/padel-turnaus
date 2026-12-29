@@ -129,7 +129,17 @@ function mexicanoRound(ids, rounds, order) {
   return { matches, byes };
 }
 
+/* ---------- Americanon vapaa pelijärjestys ----------
+   Koko ohjelma on auki alusta asti, joten tuloksen voi kirjata mihin tahansa otteluun. */
+// Ohjelman puuttuvat kierrokset jo avattujen perään (kopioina; avattuja ei muuteta)
+const fillRounds = (rounds, schedule) => rounds.concat(JSON.parse(JSON.stringify((schedule || []).slice(rounds.length))));
+// Seuraava kesken oleva kierros kierroksen from jälkeen, lopusta jatketaan alusta. done = [onko kierros valmis]. -1 = ei muita.
+function nextOpenRound(done, from) {
+  for (let i = 1; i < done.length; i++) { const k = (from + i) % done.length; if (!done[k]) return k; }
+  return -1;
+}
+
 // Stryker disable next-line all: Node-vienti, selaimessa ei käytössä
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { courtsFor, roundsFor, shuffle, pickByes, pairCounts, americanoRound, americanoSchedule, mexicanoRound };
+  module.exports = { courtsFor, roundsFor, shuffle, pickByes, pairCounts, americanoRound, americanoSchedule, mexicanoRound, fillRounds, nextOpenRound };
 }
