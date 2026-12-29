@@ -106,7 +106,8 @@ function rateTours(tours, onMatch) {
       // ennuste myös pelaamattomalle ottelulle; pelaaja kirjataan rankingiin vasta ensimmäisestä tuloksesta
       const peek = id => P.get(nameKey(nameIn(h.players, id))) || { r: RATING_START, games: 0 };
       const pa = m.a.map(peek), pb = m.b.map(peek);
-      const ra = (pa[0].r + pa[1].r) / 2, rb = (pb[0].r + pb[1].r) / 2;
+      const avg = ps => ps.reduce((t, p) => t + p.r, 0) / ps.length; // 1v1: yksi pelaaja
+      const ra = avg(pa), rb = avg(pb);
       const exp = 1 / (1 + Math.pow(10, (rb - ra) / 400));
       if (onMatch) onMatch(m, exp, [...pa, ...pb].some(p => p.games < PRED_MIN_GAMES));
       const res = matchResult(m, h);
