@@ -257,11 +257,83 @@ test('kesken lopetettu ottelu: johtaja erien, pelien ja pisteiden mukaan', () =>
 });
 
 test('asetukset: oletukset ja tennistunnistus', () => {
-  assert.deepEqual(T.tcfg({}), { sets: 3, games: 6, golden: true, stb: true, entry: 'sets' });
+  assert.deepEqual(T.tcfg({}), { sets: 3, games: 6, golden: true, stb: true, entry: 'sets', tb: 0 });
   assert.deepEqual(T.tcfg(null), T.TENNIS_DEFAULT);
-  assert.deepEqual(T.tcfg({ tennis: { sets: 1, golden: false } }), { sets: 1, games: 6, golden: false, stb: true, entry: 'sets' });
+  assert.deepEqual(T.tcfg({ tennis: { sets: 1, golden: false } }), { sets: 1, games: 6, golden: false, stb: true, entry: 'sets', tb: 0 });
   assert.notEqual(T.tcfg({}), T.TENNIS_DEFAULT, 'palauttaa kopion');
   assert.equal(T.isTennis({ format: 'tennis' }), true);
   assert.equal(T.isTennis({ format: 'americano' }), false);
   assert.equal(T.isTennis(null), false);
+});
+
+/* ---------- loppuottelu: tiebreak erän sijaan (cfg.tb) ---------- */
+const TB7 = { ...CFG, sets: 1, tb: 7 };
+const pts = (w, n) => w.repeat(n);
+
+test('tiebreak erän sijaan: vain loppuottelussa', () => {
+  assert.equal(T.tcfg({ tennis: { tb: 7 } }).tb, 0, 'tavallinen tennisottelu ei käytä tiebreak-muotoa');
+  assert.equal(T.tcfg({ tennis: { tb: 7 }, finalOf: 'x' }).tb, 7);
+  assert.equal(T.tcfg({ tennis: { tb: 10 }, finalOf: 'x' }).tb, 10);
+  assert.equal(T.tcfg({ finalOf: 'x' }).tb, 0, 'oletuksena erä');
+});
+
+test('pisteinä pelattava erä: tiebreak-muoto tai ratkaiseva supertiebreak', () => {
+  assert.equal(T.pointSet(TB7, 0), true);
+  assert.equal(T.pointSet({ ...CFG, tb: 10 }, 1), true);
+  assert.equal(T.pointSet(CFG, 2), true);
+  assert.equal(T.pointSet(CFG, 1), false);
+  assert.equal(T.pointSet({ ...CFG, stb: false }, 2), false);
+  assert.equal(T.pointSet({ ...CFG, sets: 1 }, 2), false);
+});
+
+test('tiebreak 7: alusta asti pisteet, 7 pisteeseen kahden eron kanssa', () => {
+  let r = T.tennisReplay(pts('a', 4), TB7);
+  assert.equal(r.tb, true);
+  assert.equal(r.stb, true);
+  assert.deepEqual(T.tennisPointLabels(r), ['4', '0']);
+  assert.equal(r.ga, 0, 'pisteet eivät muutu peleiksi');
+  r = T.tennisReplay(pts('ab', 6) + 'a', TB7);
+  assert.equal(r.winner, null, '7–6 ei riitä');
+  assert.deepEqual(r.pts, [7, 6]);
+  r = T.tennisReplay(pts('ab', 6) + 'aa', TB7);
+  assert.equal(r.winner, 'a');
+  assert.deepEqual(r.sets, [{ a: 1, b: 0, tb: [8, 6], stb: true }]);
+  r = T.tennisReplay(pts('b', 7), TB7);
+  assert.equal(r.winner, 'b');
+  assert.equal(T.tennisScoreText(r), '[0–7]');
+  assert.equal(T.tennisScoreText(r, true), '[7–0]');
+});
+
+test('tiebreak 10: 9–7 ei riitä, 10–8 riittää', () => {
+  const c = { ...TB7, tb: 10 };
+  assert.equal(T.tennisReplay(pts('ab', 7) + 'aa', c).winner, null);
+  const r = T.tennisReplay(pts('ab', 8) + 'aa', c);
+  assert.equal(r.winner, 'a');
+  assert.deepEqual(r.sets[0].tb, [10, 8]);
+});
+
+test('paras kolmesta tiebreakista: jokainen erä on tiebreak', () => {
+  const c = { ...CFG, tb: 7, stb: false };
+  const r = T.tennisReplay(pts('a', 7) + pts('b', 7) + pts('ab', 5) + 'bb', c);
+  assert.equal(r.winner, 'b');
+  assert.deepEqual(r.sw, [1, 2]);
+  assert.deepEqual(r.sets.map(s => s.tb), [[7, 0], [0, 7], [5, 7]]);
+  assert.equal(T.tennisScoreText(r), '[7–0] [0–7] [5–7]');
+});
+
+test('tiebreakin lopputulos kirjattuna → loki', () => {
+  const log = T.setsToLog([[7, 5]], TB7);
+  assert.equal(T.tennisReplay(log, TB7).winner, 'a');
+  assert.ok(T.setsToLog([[9, 11]], TB7));
+  assert.equal(T.setsToLog([[7, 6]], TB7), null, 'yhden pisteen ero ei riitä');
+  assert.equal(T.setsToLog([[6, 4]], TB7), null, 'kumpikaan ei ole 7:ssä');
+  assert.equal(T.setsToLog([[9, 5]], TB7), null, 'peli olisi päättynyt jo 7–3');
+  assert.equal(T.setsToLog([[4, 3]], TB7, true).length, 7, 'kesken oleva tiebreak');
+  assert.equal(T.setsToLog([[10, 8]], { ...TB7, tb: 10 }).length, 18);
+});
+
+test('tiebreak-loppuottelu lopetettuna kesken: pisteiden johtaja voittaa', () => {
+  const res = T.tennisResult('aab', true, TB7);
+  assert.equal(res.w, 'a');
+  assert.equal(T.tennisMatchText({ log: 'aab', end: true }, { format: 'tennis', finalOf: 'x', tennis: TB7 }), '[2–1] (lopetettu)');
 });
