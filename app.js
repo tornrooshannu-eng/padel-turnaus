@@ -41,7 +41,7 @@ const defaultState = () => ({
   format: 'americano',       // 'americano' | 'mexicano' | 'tennis'
   points: 24,
   tennis: null,              // tennispisteet: { sets, games, golden, stb } (null = oletus)
-  tennisMode: 'rotate',      // tennis: 'fixed' (yksi ottelu, 4 pelaajaa) | 'rotate' (vaihtuvat parit)
+  tennisMode: 'rotate',      // tennis: 'fixed' (yksi ottelu: 2 pelaajaa = 1v1, 4 pelaajaa = kiinteät parit) | 'rotate' (vaihtuvat parit)
   pairing: 0,                // tennis, kiinteät parit: 0 = 1+2 vs 3+4, 1 = 1+3 vs 2+4, 2 = 1+4 vs 2+3
   finalOf: null,             // loppuottelu: mihin turnaukseen kuuluu
   histFilter: 'all',         // historia: all | points | tennis
@@ -256,7 +256,7 @@ function renderSetup() {
   const changed = cur && (cur.players.length !== n || cur.players.some(name => !isSelected(name)));
   const live = cloudOn() ? liveTournaments() : [];
   const ten = isTennis(state), fixed = ten && state.tennisMode === 'fixed';
-  const canStart = fixed ? n === 4 : n >= 4;
+  const canStart = fixed ? n === 2 || n === 4 : n >= 4;
   app.innerHTML = `
   ${installCardHtml()}
   ${live.map(h => `
@@ -309,11 +309,11 @@ function renderSetup() {
     <p class="muted">${state.format === 'americano'
       ? 'Parit vaihtuvat joka kierroksella niin, että jokainen pelaa mahdollisimman tasaisesti eri parien kanssa ja eri vastustajia vastaan.'
       : state.format === 'mexicano' ? 'Kentät muodostetaan sarjataulukon mukaan: 1.+4. vs 2.+3. jokaisella kentällä.'
-      : 'Normaali tennisten pistelasku: pelit ja erät. Kiinteät parit = yksi ottelu neljällä pelaajalla (parit voi vaihtaa kesken pelin), vaihtuvat parit = useampi kierros.'}</p>
+      : 'Normaali tennisten pistelasku: pelit ja erät. Kiinteät parit / 1v1 = yksi ottelu: 2 pelaajaa pelaa 1v1-kentällä kaksinpelin, 4 pelaajaa nelinpelin (parit voi vaihtaa kesken pelin). Vaihtuvat parit = useampi kierros.'}</p>
     ${ten ? `
     <p class="section-label" style="margin-top:10px">Pelimuoto</p>
     <div class="seg">
-      <button data-tmode="fixed" class="${state.tennisMode === 'fixed' ? 'on' : ''}">Kiinteät parit</button>
+      <button data-tmode="fixed" class="${state.tennisMode === 'fixed' ? 'on' : ''}">Kiinteät parit / 1v1</button>
       <button data-tmode="rotate" class="${state.tennisMode !== 'fixed' ? 'on' : ''}">Vaihtuvat parit</button>
     </div>
     ${state.tennisMode === 'fixed' && n === 4 ? `
@@ -331,8 +331,8 @@ function renderSetup() {
 
   <section class="card">
     <h2>Kentät ja kierrokset</h2>
-    ${fixed ? `<p class="muted" style="margin:0">${n === 4 ? '<b>1 kenttä</b> · yksi ottelu kiinteillä pareilla.' : `Yhteen otteluun tarvitaan tasan 4 pelaajaa (nyt ${n}). Valitse "Vaihtuvat parit", jos pelaajia on enemmän.`}</p>`
-    : n < 4 ? '<p class="muted">Määräytyvät automaattisesti pelaajamäärän mukaan. Lisää vähintään 4 pelaajaa.</p>' : `
+    ${fixed ? `<p class="muted" style="margin:0">${n === 4 ? '<b>1 kenttä</b> · yksi ottelu kiinteillä pareilla.' : n === 2 ? '<b>1v1-kenttä</b> · kaksinpeli tennispisteillä.' : `Yhteen otteluun tarvitaan 2 pelaajaa (1v1) tai 4 pelaajaa (nyt ${n}). Valitse "Vaihtuvat parit", jos pelaajia on enemmän.`}</p>`
+    : n < 4 ? `<p class="muted">Määräytyvät automaattisesti pelaajamäärän mukaan. Lisää vähintään 4 pelaajaa.${ten && n === 2 ? ' 1v1-peliin valitse yllä "Kiinteät parit / 1v1".' : ''}</p>` : `
     <div class="info">
       <b>${c} kenttä${c === 1 ? '' : 'ä'}</b> · <b>${rounds} kierrosta</b>${byes ? ` · ${byes} tauolla / kierros` : ''}
     </div>
@@ -426,8 +426,11 @@ function startTournament() {
   state.finalOf = null;
   if (isTennis(state)) state.tennis = tcfg(state);
   if (fixed) {
-    const p = (PAIRINGS[state.pairing] || PAIRINGS[0]).map(i => state.players[i].id);
-    state.schedule = [{ matches: [{ court: 1, a: [p[0], p[1]], b: [p[2], p[3]], sa: null, sb: null }], byes: [] }];
+    const ids = state.players.map(p => p.id);
+    const p = ids.length === 2 ? ids : (PAIRINGS[state.pairing] || PAIRINGS[0]).map(i => ids[i]);
+    // 1v1 (kaksinpeli): joukkueissa yksi pelaaja
+    const [a, b] = ids.length === 2 ? [[p[0]], [p[1]]] : [[p[0], p[1]], [p[2], p[3]]];
+    state.schedule = [{ matches: [{ court: 1, a, b, sa: null, sb: null }], byes: [] }];
   } else state.schedule = state.format === 'mexicano' ? null : americanoSchedule(state.players.map(p => p.id), state.roundsTarget);
   addRound();
 }
@@ -1319,7 +1322,7 @@ function renderHistoryDetail(h) {
     const s = isScored(m, h);
     const pred = preds && preds.get(m);
     const pt = pred ? ` <span class="muted small">· ennuste ${pctOf(pred.pa)}–${100 - pctOf(pred.pa)}${isUpset(pred, matchResult(m, h)) ? ' · ⚡ yllätys' : ''}</span>` : '';
-    const A = `${nm(m.a[0])} &amp; ${nm(m.a[1])}`, B = `${nm(m.b[0])} &amp; ${nm(m.b[1])}`;
+    const A = m.a.map(nm).join(' &amp; '), B = m.b.map(nm).join(' &amp; ');
     let score = s ? `${m.sa}–${m.sb}` : '–';
     if (ten) { const r = tennisReplay(m.log, cfg); score = s ? tennisMatchText(m, h) : r.sets.length ? tennisScoreText(r) + ' …' : m.log ? 'kesken' : '–'; }
     const w = matchWinner(m, h);
@@ -1993,7 +1996,7 @@ function playerStats(key, seriesId) {
       res.games++;
       if (own !== null) { res.pts += own; res.pg++; }
       if (won) res.w++; else if (lost) res.l++; else res.d++;
-      bump(res.partners, nameIn(h.players, mate), won, own);
+      if (mate !== undefined) bump(res.partners, nameIn(h.players, mate), won, own); // 1v1: ei paria
       (inA ? m.b : m.a).forEach(id => bump(res.opps, nameIn(h.players, id), won, own));
     }
   }
@@ -2246,8 +2249,9 @@ function computeAchievements() {
           }
           else p.streak = 0;
           const mate = team[1 - i];
-          if (won) { const c = (p.partnerWins.get(nameKey(mate)) || 0) + 1; p.partnerWins.set(nameKey(mate), c); if (c >= 5) p.badges.add('dreamteam'); }
+          if (won && mate !== undefined) { const c = (p.partnerWins.get(nameKey(mate)) || 0) + 1; p.partnerWins.set(nameKey(mate), c); if (c >= 5) p.badges.add('dreamteam'); }
         });
+        if (team.length !== 2) return; // 1v1: ei paria
         const pk = pairKey(team[0], team[1]);
         if (!rec.pairs.has(pk)) rec.pairs.set(pk, { names: [...team].sort(byName), g: 0, w: 0 });
         const x = rec.pairs.get(pk); x.g++; if (won) x.w++;
@@ -2347,6 +2351,7 @@ function seasonSummary(sid, year) {
     const margin = x.margin;
     if (margin > 0 && (!bigWin || margin > bigWin.margin)) bigWin = { margin, x };
     [[x.A, x.aw], [x.B, x.bw]].forEach(([t, won]) => {
+      if (t.length !== 2) return; // 1v1: ei paria
       const k = pairKey(t[0], t[1]);
       if (!pairs.has(k)) pairs.set(k, { names: [...t].sort(byName), g: 0, w: 0 });
       const p = pairs.get(k); p.g++; if (won) p.w++;
@@ -2431,7 +2436,7 @@ const fmtName = f => f === "americano" ? "Americano" : f === "tennis" ? "Tennis"
 const tennisDesc = cfg => cfg.tb ? [cfg.sets === 3 ? "paras 3:sta" : "", `tiebreak ${cfg.tb} pisteeseen`].filter(Boolean).join(" · ") : [cfg.sets === 3 ? "paras 3:sta" : "1 erä", cfg.games === 4 ? "4 pelin erät" : "", cfg.golden && cfg.entry === "points" ? "kultainen piste" : "", cfg.sets === 3 && cfg.stb ? "supertiebreak" : ""].filter(Boolean).join(" · ");
 // Turnausmuoto kuvauksena: "Americano · 24 p" tai "🎾 Loppuottelu · paras 3:sta · kultainen piste"
 const fmtFormat = T => isTennis(T)
-  ? `🎾 ${T.finalOf ? "Loppuottelu" : T.tennisMode === "fixed" ? "Tennisottelu" : "Tennis, vaihtuvat parit"} · ${tennisDesc(tcfg(T))}`
+  ? `🎾 ${T.finalOf ? "Loppuottelu" : T.tennisMode === "fixed" ? (T.players && T.players.length === 2 ? "Tennisottelu 1v1" : "Tennisottelu") : "Tennis, vaihtuvat parit"} · ${tennisDesc(tcfg(T))}`
   : `${fmtName(T.format)} · ${T.points} p`;
 const medalEmoji = i => ['🥇', '🥈', '🥉'][i] || `${i + 1}.`;
 const kpl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
