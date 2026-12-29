@@ -140,8 +140,49 @@ function winnerChance(pred, res) {
 }
 const isUpset = (pred, res) => { const c = winnerChance(pred, res); return c !== null && c < UPSET_LIMIT; };
 
+/* ---------- head-to-head: kahden pelaajan vertailu ----------
+   ka, kb = pelaajien avaimet (nameKey), tours = valmiit turnaukset vanhin ensin.
+   vs: ottelut vastakkain (a/b = voitot, d = tasapelit, ptsA/ptsB = pisteet pisteotteluista, pg = niiden määrä,
+       list = ottelut: w = 'a' | 'b' | null, score pelaajan a näkökulmasta, a/b = joukkueet)
+   mates: ottelut samassa parissa (diff = piste-ero yhteensä, pg = pisteotteluiden määrä)
+   tours: yhteiset turnaukset ilman loppuotteluita (a/b = parempi sijoitus, tied = sama sija)
+   Tennisottelun tulos ei ole samaa mittakaavaa, joten se ei ole mukana pisteissä. */
+function headToHead(tours, ka, kb) {
+  const out = { vs: { g: 0, a: 0, b: 0, d: 0, ptsA: 0, ptsB: 0, pg: 0, list: [] },
+    mates: { g: 0, w: 0, d: 0, l: 0, diff: 0, pg: 0 }, tours: { n: 0, a: 0, b: 0, tied: 0 } };
+  for (const h of tours) {
+    const [pa, pb] = [ka, kb].map(k => h.players.find(p => nameKey(p.name) === k));
+    if (!pa || !pb) continue;
+    if (!h.finalOf) {
+      const rows = computeStandings(h);
+      const [x, y] = [pa, pb].map(p => placeOf(h, rows, rows.findIndex(r => r.id === p.id)));
+      out.tours.n++; out.tours[x < y ? 'a' : y < x ? 'b' : 'tied']++;
+    }
+    for (const r of h.rounds) for (const m of r.matches) {
+      const res = matchResult(m, h);
+      const side = id => m.a.includes(id) ? 'a' : m.b.includes(id) ? 'b' : null;
+      const sa = side(pa.id), sb = side(pb.id);
+      if (!res || !sa || !sb) continue;
+      const flip = sa === 'b', won = flip ? res.bw : res.aw, lost = flip ? res.aw : res.bw;
+      const own = flip ? res.opp : res.own, opp = flip ? res.own : res.opp;
+      const t = sa === sb ? out.mates : out.vs;
+      t.g++;
+      if (!res.tennis) t.pg++;
+      if (t === out.mates) {
+        t[won ? 'w' : lost ? 'l' : 'd']++;
+        if (!res.tennis) t.diff += own - opp;
+      } else {
+        t[won ? 'a' : lost ? 'b' : 'd']++;
+        if (!res.tennis) { t.ptsA += own; t.ptsB += opp; }
+        t.list.push({ h, w: won ? 'a' : lost ? 'b' : null, score: res.txt(flip), a: flip ? m.b : m.a, b: flip ? m.a : m.b });
+      }
+    }
+  }
+  return out;
+}
+
 // Stryker disable next-line all: Node-vienti, selaimessa ei käytössä
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { byName, nameIn, nameKey, RATING_START, RATING_K, isScored, computeStandings, fixedT, placeOf, winnerName, scoreLabel, matchResult, rateTours,
-    PRED_MIN_GAMES, UPSET_LIMIT, predictMatches, winnerChance, isUpset };
+    PRED_MIN_GAMES, UPSET_LIMIT, predictMatches, winnerChance, isUpset, headToHead };
 }
