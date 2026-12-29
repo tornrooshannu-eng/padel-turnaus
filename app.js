@@ -209,6 +209,7 @@ function addRound() {
 const app = document.getElementById('app');
 const picker = document.getElementById('picker');
 let setupError = '';
+let moreActionsOpen = false; // "Lisää toimintoja" pysyy auki uudelleenpiirroissa (esim. pilvipäivitys)
 
 /* ---------- teema (vaalea / tumma), liukukytkin yläkulmassa ---------- */
 const themeToggle = document.getElementById('themeToggle');
@@ -578,8 +579,20 @@ function renderPlay() {
   const body = state.view === 'matches'
     ? matchesHtml()
     : tableHtml(state, Math.max(state.roundsTarget, state.rounds.length));
+  const undo = state.view === 'matches' ? undoBtnHtml() : '';
+  const reset = '<button id="resetBtn">Uusi turnaus</button>';
+  const done = finished();
   app.innerHTML = tabs + body + `
-    <div class="actions"><button id="resetBtn" class="danger">Uusi turnaus</button></div>`;
+    <div class="actions">${state.view === 'table' ? `<button id="backMatchesBtn">← Takaisin ${done ? 'tulosnäkymään' : 'otteluihin'}</button>` : ''}${done ? reset : ''}</div>
+    ${undo || !done ? `
+    <details class="more-actions" id="moreActions" ${moreActionsOpen ? 'open' : ''}>
+      <summary>Lisää toimintoja</summary>
+      <div class="actions">${undo}${done ? '' : reset}</div>
+    </details>` : ''}`;
+  const ma = document.getElementById('moreActions');
+  if (ma) ma.ontoggle = () => { moreActionsOpen = ma.open; };
+  const bmb = document.getElementById('backMatchesBtn');
+  if (bmb) bmb.onclick = () => { state.view = 'matches'; state.shownRound = state.rounds.length - 1; save(); render(); window.scrollTo(0, 0); };
 
   app.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { state.view = b.dataset.view; save(); render(); window.scrollTo(0, 0); });
   document.getElementById('resetBtn').onclick = () => {
@@ -593,6 +606,26 @@ function renderPlay() {
   if (state.view === 'matches') bindMatches();
 }
 
+/* Viimeisimmän kierroksen (kiinteillä pareilla ottelun) poisto; näkyy vain viimeistä kierrosta katsottaessa. */
+function undoBtnHtml() {
+  const ri = Math.min(state.shownRound, state.rounds.length - 1);
+  if (ri !== state.rounds.length - 1) return '';
+  if (!fixedT(state)) return `<button id="undoBtn" class="danger">Poista kierros ${ri + 1}</button>`;
+  return state.rounds.length > 1 ? `<button id="undoBtn" class="danger">Poista ottelu ${ri + 1}</button>` : '';
+}
+
+/* Koko lopputulos tiiviinä listana (turnauksen päättymisnäkymä). */
+function rankListHtml(T, rows) {
+  const ten = isTennis(T);
+  return `<ol class="ranklist">${rows.map((r, i) => {
+    const pl = placeOf(T, rows, i);
+    return `<li><span class="rank ${pl <= 3 && r.played ? 'r' + pl : ''}">${pl}</span>
+      <span class="rl-name">${esc(r.name)}</span>
+      <span class="rl-sub muted small">${r.w}/${r.played} V</span>
+      <span class="rl-pts">${ten ? `${r.w} V` : `${r.pts} p`}</span></li>`;
+  }).join('')}</ol>`;
+}
+
 function matchesHtml() {
   const ri = Math.min(state.shownRound, state.rounds.length - 1);
   const r = state.rounds[ri];
@@ -600,13 +633,19 @@ function matchesHtml() {
   const chips = state.rounds.map((x, i) =>
     `<button data-round="${i}" class="${i === ri ? 'on' : ''} ${roundComplete(x) ? 'done' : ''}">${fixedT(state) ? 'Ottelu ' : 'K'}${i + 1}</button>`).join('');
   const ten = isTennis(state);
+  const preds = showPred() ? predsFor(state, state.startedAt) : null;
+  // Mexicanossa korostetaan kierroksen tasaisin ottelu (ennuste lähimpänä 50–50)
+  const even = preds && state.format === 'mexicano' && r.matches.length > 1
+    ? r.matches.reduce((b, m, mi) => Math.abs(preds.get(m).pa - 0.5) < Math.abs(preds.get(r.matches[b]).pa - 0.5) ? mi : b, 0) : -1;
   const matches = r.matches.map((m, mi) => {
-    if (ten) return tennisMatchHtml(m, mi);
+    const ph = preds ? predHtml(m, mi, preds.get(m), state) : '';
+    if (ten) return tennisMatchHtml(m, mi, ph);
     const scored = isScored(m, state);
     const val = v => Number.isInteger(v) ? v : '';
     return `
     <div class="match">
-      <div class="court">Kenttä ${m.court}</div>
+      <div class="court">Kenttä ${m.court}${mi === even ? ' · <span class="even">Kierroksen tasaisin</span>' : ''}</div>
+      ${ph}
       <div class="team ${scored && m.sa > m.sb ? 'win' : ''}">
         <span class="names">${esc(nameOf(m.a[0]))} &amp; ${esc(nameOf(m.a[1]))}</span>
         <input type="number" inputmode="numeric" min="0" max="${state.points}" data-m="${mi}" data-side="a" value="${val(m.sa)}" aria-label="Pisteet ${esc(nameOf(m.a[0]))} ja ${esc(nameOf(m.a[1]))}">
@@ -616,6 +655,7 @@ function matchesHtml() {
         <span class="names">${esc(nameOf(m.b[0]))} &amp; ${esc(nameOf(m.b[1]))}</span>
         <input type="number" inputmode="numeric" min="0" max="${state.points}" data-m="${mi}" data-side="b" value="${val(m.sb)}" aria-label="Pisteet ${esc(nameOf(m.b[0]))} ja ${esc(nameOf(m.b[1]))}">
       </div>
+      <p class="err score-err" id="scoreErr${mi}" role="alert" hidden></p>
     </div>`;
   }).join('');
   const byes = r.byes.length ? `<p class="muted bye">Tauolla: ${r.byes.map(id => esc(nameOf(id))).join(', ')}</p>` : '';
@@ -636,14 +676,17 @@ function matchesHtml() {
         <div class="muted">${state.finalOf ? 'Loppuottelu' : 'Ottelu'} ${ended ? 'lopetettiin' : 'päättyi'} · tallennettu historiaan</div>
         <div class="winner">${fo.w ? `🏆 ${(fo.w === 'a' ? fm.a : fm.b).map(id => esc(nameOf(id))).join(' &amp; ')}` : '🤝 Tasan'}</div>
         <div class="muted">${tennisMatchText(fm, state, fo.w === 'b')}</div>
-      </div>` : `
+      </div>
+      ${(() => { const ph = state.finalOf && db.history.find(x => x.id === state.finalOf); return ph ? `
+      <div class="card podium">
+        <div class="muted">Turnauksen lopputulokset · ${esc(fmtName(ph.format))} ${esc(fmtDay(ph.date))}</div>
+        ${rankListHtml(ph, computeStandings(ph))}
+      </div>` : ''; })()}` : `
       <div class="card podium">
         <div class="muted">${fixed ? (state.finalOf ? 'Loppuottelut päättyivät' : 'Ottelut päättyivät') : 'Turnaus päättyi'} · tallennettu historiaan</div>
-        <div class="winner">🏆 ${esc(fixed ? winnerName(state, top) : top[0].name)}</div>
-        <div class="muted">${ten
-          ? fixed ? `${scoreLabel(state, top[0])} · ${kpl(state.rounds.length, 'ottelu', 'ottelua')}`
-          : `${top[0].w} voittoa${top[1] ? ` · 2. ${esc(top[1].name)} (${top[1].w})` : ''}${top[2] ? ` · 3. ${esc(top[2].name)} (${top[2].w})` : ''}`
-          : `${top[0].pts} pistettä${top[1] ? ` · 2. ${esc(top[1].name)} (${top[1].pts})` : ''}${top[2] ? ` · 3. ${esc(top[2].name)} (${top[2].pts})` : ''}`}</div>
+        <div class="winner">🏆 ${esc(winnerName(state, top))}</div>
+        <div class="muted">${fixed ? `${scoreLabel(state, top[0])} · ${kpl(state.rounds.length, 'ottelu', 'ottelua')}` : `${scoreLabel(state, top[0])}`}</div>
+        ${rankListHtml(state, top)}
       </div>
       ${!ten && state.players.length >= 4 ? (fin
         ? `<div class="info"><span>🎾 <b>Loppuottelu:</b> ${finalResultHtml(fin)}</span></div><button id="openFinalBtn">${fin.finished ? 'Näytä loppuottelu' : '▶ Jatka loppuottelua'}</button>`
@@ -657,15 +700,13 @@ function matchesHtml() {
            <button id="seriesStatsBtn">📊 Vakioturnauksen tilastot</button>`
         : '<button id="seriesSaveBtn">⭐ Tallenna vakioturnaukseksi</button>'}`;
       actions += `
-      <button id="shareBtn" class="${!ten && !fin ? '' : 'primary big'}">📤 Jaa tulokset</button>
+      <button id="shareBtn" class="${!ten && !fin ? '' : 'primary big'}">📤 ${fin || (state.finalOf && db.history.some(x => x.id === state.finalOf)) ? 'Jaa turnauksen ja loppuottelun tulokset' : 'Jaa tulokset'}</button>
       ${single ? '' : `<button id="tableBtn">Näytä lopputulokset</button>${fixed ? '' : '<button id="nextBtn">Pelaa lisäkierros</button>'}`}`;
     } else {
       if (fixed && state.players.length === 4) actions = '<button id="swapBtn">🔄 Vaihda joukkueet</button>';
       else actions = `<button id="nextBtn" class="primary big" ${complete ? '' : 'disabled'}>${complete ? 'Seuraava kierros →' : 'Syötä kaikki tulokset'}</button>`;
       if (ten) actions += `<button id="stopBtn">⏹ Lopeta ${fixed ? (state.finalOf ? 'loppuottelu' : 'ottelu') : 'turnaus'} tähän</button>`;
     }
-    if (!fixed) actions += `<button id="undoBtn" class="danger">Poista kierros ${ri + 1}</button>`;
-    else if (state.rounds.length > 1) actions += `<button id="undoBtn" class="danger">Poista ottelu ${ri + 1}</button>`;
   }
   return `
   ${single ? '' : `<div class="rounds">${chips}</div>`}
@@ -693,14 +734,22 @@ function bindMatches() {
       const side = inp.dataset.side, other = side === 'a' ? 'b' : 'a';
       const otherInp = app.querySelector(`input[data-m="${inp.dataset.m}"][data-side="${other}"]`);
       const v = parseInt(inp.value, 10);
-      if (inp.value === '' || isNaN(v)) {
+      // Liian suurta tai negatiivista lukua ei korjata hiljaa: näytetään virhe, eikä tulosta tallenneta.
+      const bad = inp.value !== '' && !isNaN(v) && (v < 0 || v > state.points);
+      const err = document.getElementById('scoreErr' + inp.dataset.m);
+      inp.classList.toggle('invalid', bad);
+      inp.setAttribute('aria-invalid', bad ? 'true' : 'false');
+      if (err) {
+        err.hidden = !bad;
+        err.textContent = bad ? (v < 0 ? 'Pisteet eivät voi olla negatiivisia.' : `Enintään ${state.points} pistettä. Tarkista tulos.`) : '';
+      }
+      if (inp.value === '' || isNaN(v) || bad) {
         m['s' + side] = null; m['s' + other] = null; otherInp.value = '';
       } else {
-        const c = Math.max(0, Math.min(state.points, v));
-        m['s' + side] = c; m['s' + other] = state.points - c;
-        otherInp.value = state.points - c;
-        if (c !== v) inp.value = c;
+        m['s' + side] = v; m['s' + other] = state.points - v;
+        otherInp.value = state.points - v;
       }
+      otherInp.classList.remove('invalid'); otherInp.setAttribute('aria-invalid', 'false');
       save();
       refreshRoundStatus(r, ri);
     });
@@ -757,7 +806,7 @@ function bindMatches() {
     if (!r || ri !== state.rounds.length - 1) return render();
     const hasScores = r.matches.some(hasAnyScore);
     const fx = fixedT(state);
-    if (hasScores && !confirm(`Poistetaanko ${fx ? 'ottelu' : 'kierros'} ${ri + 1} tuloksineen?${fx ? ' Edellinen ottelu jatkuu siitä, mihin se jäi.' : ''}`)) return;
+    if (!confirm(`Poistetaanko ${fx ? 'ottelu' : 'kierros'} ${ri + 1}${hasScores ? ' tuloksineen' : ''}?${hasScores ? '' : ` ${fx ? 'Siinä' : 'Kierroksella'} ei ole vielä tuloksia.`}${fx ? ' Edellinen ottelu jatkuu siitä, mihin se jäi.' : ''}`)) return;
     state.rounds.pop();
     // joukkueiden vaihdon peruminen: edellinen (kesken lopetettu) ottelu jatkuu
     const pm = fx && state.rounds.length && state.rounds[state.rounds.length - 1].matches[0];
@@ -782,7 +831,7 @@ function tennisSetsStatus(m) {
   if (!m.log) return `Kirjaa erien tulokset, esim. ${cfg.games}–${cfg.games - 2}.${cfg.sets === 3 && cfg.stb ? ' Supertiebreak (STB) pisteinä, esim. 10–8.' : ''}`;
   return r.stb ? `Erät 1–1 · supertiebreak 10 pisteeseen` : `Erät ${r.sw[0]}–${r.sw[1]}${r.ga || r.gb ? ` · erä ${r.sets.length + 1} kesken ${r.ga}–${r.gb}` : ''}`;
 }
-function tennisSetsHtml(m, mi) {
+function tennisSetsHtml(m, mi, extra = '') {
   const cfg = tcfg(state), { r, w } = tennisOutcome(m);
   const ended = !!m.end && !r.winner;
   const shown = shownSets(r);
@@ -793,6 +842,7 @@ function tennisSetsHtml(m, mi) {
   return `
     <div class="match tmatch" data-scored="${isScored(m, state) ? 1 : 0}">
       ${activeCourts() > 1 ? `<div class="court">Kenttä ${m.court}</div>` : ''}
+      ${extra}
       <table class="setgrid">
         <thead><tr><th></th>${Array.from({ length: cfg.sets }, (_, i) => `<th>${stbCol(i) ? 'STB' : 'Erä ' + (i + 1)}</th>`).join('')}</tr></thead>
         <tbody>
@@ -838,8 +888,8 @@ function bindSetInputs(cur) {
   });
 }
 
-function tennisMatchHtml(m, mi) {
-  if (tcfg(state).entry !== 'points') return tennisSetsHtml(m, mi);
+function tennisMatchHtml(m, mi, extra = '') {
+  if (tcfg(state).entry !== 'points') return tennisSetsHtml(m, mi, extra);
   const cfg = tcfg(state), { r, w: ow } = tennisOutcome(m);
   const ended = !!m.end && !r.winner;
   const [la, lb] = tennisPointLabels(r);
@@ -865,6 +915,7 @@ function tennisMatchHtml(m, mi) {
   return `
     <div class="match tmatch">
       ${activeCourts() > 1 ? `<div class="court">Kenttä ${m.court}</div>` : ''}
+      ${extra}
       <div class="tboard">${row('a')}${row('b')}</div>
       <div class="tstatus ${golden ? 'gold' : ''}">${status}</div>
       ${r.winner || ended ? '' : `
@@ -1102,6 +1153,16 @@ function refreshRoundStatus(r, ri) {
     if (a) a.parentElement.classList.toggle('win', s && m.sa > m.sb);
     if (b) b.parentElement.classList.toggle('win', s && m.sb > m.sa);
   });
+  const predEls = app.querySelectorAll('[data-pred]');
+  if (predEls.length) {
+    const preds = predsFor(state, state.startedAt);
+    predEls.forEach(el => {
+      const m = r.matches[+el.dataset.pred]; if (!m) return;
+      const res = matchResult(m, state);
+      el.classList.toggle('done', !!res);
+      el.querySelector('.upset').hidden = !isUpset(preds.get(m), res);
+    });
+  }
   if (next && !finished() && ri === state.rounds.length - 1) {
     const c = roundComplete(r);
     next.disabled = !c;
@@ -1122,14 +1183,14 @@ function tableHtml(T, total) {
     <table>
       <thead><tr><th>#</th><th>Pelaaja</th><th>V</th><th>O</th><th>H</th><th title="Erät">Erät</th><th title="Pelit">Pelit</th><th>+/−</th></tr></thead>
       <tbody>
-      ${rows.map((x, i) => `<tr>
-        <td><span class="rank ${i < 3 && x.played ? 'r' + (i + 1) : ''}">${i + 1}</span></td>
+      ${rows.map((x, i) => { const pl = placeOf(T, rows, i); return `<tr>
+        <td><span class="rank ${pl <= 3 && x.played ? 'r' + pl : ''}">${pl}</span></td>
         <td>${playerLink(x.name)}${x.byes ? ` <span class="muted small">(${x.byes} tauko${x.byes > 1 ? 'a' : ''})</span>` : ''}</td>
         <td class="pts">${x.w}</td><td>${x.played}</td><td>${x.l}</td>
-        <td>${x.setsW}–${x.setsL}</td><td>${x.pts}–${x.against}</td><td>${sd(x.pts, x.against)}</td></tr>`).join('')}
+        <td>${x.setsW}–${x.setsL}</td><td>${x.pts}–${x.against}</td><td>${sd(x.pts, x.against)}</td></tr>`; }).join('')}
       </tbody>
     </table>
-    <p class="muted small">V = voitetut ottelut, O = pelatut, H = häviöt, Erät ja Pelit = voitetut–hävityt, +/− = peliero. Järjestys: voitot, erä-ero, peliero.</p>
+    <p class="muted small">V = voitetut ottelut, O = pelatut, H = häviöt, Erät ja Pelit = voitetut–hävityt, +/− = peliero. Järjestys: voitot, erä-ero, peliero, keskinäiset ottelut. Jos nekin ovat tasan, sija jaetaan.</p>
   </section>`;
   }
   const anyDraw = rows.some(x => x.d > 0);
@@ -1141,16 +1202,16 @@ function tableHtml(T, total) {
       <thead><tr><th>#</th><th>Pelaaja</th><th>Pist.</th><th>O</th><th>V</th>${anyDraw ? '<th>T</th>' : ''}<th>H</th><th>+/−</th></tr></thead>
       <tbody>
       ${rows.map((x, i) => {
-        const diff = x.pts - x.against;
+        const diff = x.pts - x.against, pl = placeOf(T, rows, i);
         return `<tr>
-          <td><span class="rank ${i < 3 && x.played ? 'r' + (i + 1) : ''}">${i + 1}</span></td>
+          <td><span class="rank ${pl <= 3 && x.played ? 'r' + pl : ''}">${pl}</span></td>
           <td>${playerLink(x.name)}${x.byes ? ` <span class="muted small">(${x.byes} tauko${x.byes > 1 ? 'a' : ''})</span>` : ''}</td>
           <td class="pts">${x.pts}</td><td>${x.played}</td><td>${x.w}</td>${anyDraw ? `<td>${x.d}</td>` : ''}<td>${x.l}</td>
           <td>${diff > 0 ? '+' : ''}${diff}</td></tr>`;
       }).join('')}
       </tbody>
     </table>
-    <p class="muted small">Pist. = kokonaispisteet, O = pelatut ottelut, V = voitot, ${anyDraw ? 'T = tasapelit, ' : ''}H = häviöt, +/− = piste-ero. Järjestys: pisteet, voitot, piste-ero.</p>
+    <p class="muted small">Pist. = kokonaispisteet, O = pelatut ottelut, V = voitot, ${anyDraw ? 'T = tasapelit, ' : ''}H = häviöt, +/− = piste-ero. Järjestys: pisteet, voitot, piste-ero, keskinäiset ottelut. Jos nekin ovat tasan, sija jaetaan.</p>
   </section>`;
 }
 
@@ -1179,6 +1240,11 @@ function renderHistory() {
   ${cloudCardHtml()}
   ${items.map(histCardHtml).join('') || `<p class="muted">${filter === 'all' ? 'Ei vielä tallennettuja turnauksia.' : 'Ei turnauksia tällä valinnalla.'}</p>`}
   <section class="card">
+    <h2>Otteluennusteet</h2>
+    <label class="setting"><input type="checkbox" id="predToggle" ${showPred() ? 'checked' : ''}> Näytä otteluennusteet</label>
+    <p class="muted small" style="margin-bottom:0">Ottelukortissa näkyy parien voittotodennäköisyys rankingin perusteella, ja altavastaajan voitto (ennuste alle ${pctOf(UPSET_LIMIT)} %) merkitään yllätykseksi. Asetus koskee tätä laitetta.</p>
+  </section>
+  <section class="card">
     <h2>Varmuuskopio</h2>
     <p class="muted small">Vie kaikki tiedot (pelaajat, listat, vakioturnaukset ja historia) tiedostoon, tai tuo ne toiselle laitteelle.</p>
     <div class="btnrow">
@@ -1192,6 +1258,7 @@ function renderHistory() {
   const trb = document.getElementById('toReportsBtn');
   if (trb) trb.onclick = () => { state.page = 'reports'; save(); render(); window.scrollTo(0, 0); };
   bindCloudCard();
+  document.getElementById('predToggle').onchange = e => setShowPred(e.target.checked);
   document.getElementById('exportBtn').onclick = exportDb;
   const file = document.getElementById('importFile');
   document.getElementById('importBtn').onclick = () => file.click();
@@ -1201,7 +1268,7 @@ function renderHistory() {
 // Yhden ottelun (kiinteät parit) tulos historiassa
 const singleMatch = h => fixedT(h) && h.rounds.length === 1 && h.rounds[0].matches[0];
 function histCardHtml(x) {
-  const top = computeStandings(x)[0];
+  const rows = computeStandings(x), top = rows[0];
   const played = x.rounds.filter(r => roundComplete(r, x)).length;
   const fin = !isTennis(x) && finalOf(x.id);
   const parent = x.finalOf && db.history.find(p => p.id === x.finalOf);
@@ -1214,7 +1281,7 @@ function histCardHtml(x) {
       <div class="muted">${fmtFormat(x)} · ${x.players.length} pelaajaa${single ? '' : ` · ${played}/${Math.max(x.roundsTarget || 0, x.rounds.length)} kierrosta`}</div>
       ${parent ? `<div class="muted small">Kuuluu turnaukseen ${fmtName(parent.format)} ${fmtDay(parent.date)}</div>` : ''}
       ${single ? `<div>${finalResultHtml(x)}</div>`
-        : top && top.played ? `<div>${x.finished ? '🏆' : 'Johdossa:'} <b>${esc(top.name)}</b> (${scoreLabel(x, top)})</div>` : ''}
+        : top && top.played ? `<div>${x.finished ? '🏆' : 'Johdossa:'} <b>${esc(winnerName(x, rows))}</b> (${scoreLabel(x, top)})</div>` : ''}
       ${fin ? `<div class="hist-final">🎾 Loppuottelu: ${finalResultHtml(fin)}</div>` : ''}
     </button>`;
 }
@@ -1229,13 +1296,16 @@ function renderHistoryDetail(h) {
   const fin = !ten && finalOf(h.id);
   const cfg = ten ? tcfg(h) : null;
   const top4 = !ten && h.finished && !fin && h.players.length >= 4 ? computeStandings(h).slice(0, 4) : null;
+  const preds = showPred() ? predsFor(h) : null;
   const matchLine = m => {
     const s = isScored(m, h);
+    const pred = preds && preds.get(m);
+    const pt = pred ? ` <span class="muted small">· ennuste ${pctOf(pred.pa)}–${100 - pctOf(pred.pa)}${isUpset(pred, matchResult(m, h)) ? ' · ⚡ yllätys' : ''}</span>` : '';
     const A = `${nm(m.a[0])} &amp; ${nm(m.a[1])}`, B = `${nm(m.b[0])} &amp; ${nm(m.b[1])}`;
     let score = s ? `${m.sa}–${m.sb}` : '–';
     if (ten) { const r = tennisReplay(m.log, cfg); score = s ? tennisMatchText(m, h) : r.sets.length ? tennisScoreText(r) + ' …' : m.log ? 'kesken' : '–'; }
     const w = matchWinner(m, h);
-    return `<div class="rres">${w === 'a' ? `<b>${A}</b>` : A} ${score} ${w === 'b' ? `<b>${B}</b>` : B}</div>`;
+    return `<div class="rres">${w === 'a' ? `<b>${A}</b>` : A} ${score} ${w === 'b' ? `<b>${B}</b>` : B}${pt}</div>`;
   };
   app.innerHTML = `
   <div class="actions" style="margin:0 0 12px"><button id="backBtn">← Takaisin historiaan</button></div>
@@ -1838,6 +1908,43 @@ const finishedTours = () => db.history.filter(h => h.finished).sort((a, b) => (a
 const mainTours = () => finishedTours().filter(h => !h.finalOf);
 const computeRatings = () => rateTours(finishedTours());   // laskenta stats.js:ssä
 
+/* ---------- otteluennuste (laskenta stats.js:ssä) ----------
+   Asetus on laitekohtainen ja oletuksena pois päältä. Ennuste lasketaan rankingista juuri ennen ottelua:
+   aiemmat valmiit turnaukset ja saman turnauksen aiemmat ottelut. */
+const PRED_KEY = 'padel-predictions';
+const showPred = () => { try { return localStorage.getItem(PRED_KEY) === '1'; } catch (e) { return false; } };
+const setShowPred = on => { try { localStorage.setItem(PRED_KEY, on ? '1' : '0'); } catch (e) { /* */ } };
+/* Turnauksen T otteluiden ennusteet: Map(ottelu → { pa, unsure }). T voi olla myös käynnissä oleva turnaus (state). */
+function predsFor(T, date = T.date) {
+  const done = finishedTours();
+  const i = done.findIndex(x => x.id === (T.tid || T.id));
+  const prior = i >= 0 ? done.slice(0, i) : done.filter(x => (x.date || '') <= (date || ''));
+  return predictMatches([...prior, T]);
+}
+const pctOf = x => Math.round(100 * x);
+/* Ennustepalkki ottelukorttiin. upset-merkki päivitetään refreshRoundStatusissa ilman uudelleenpiirtoa. */
+function predHtml(m, mi, pred, T) {
+  if (!pred) return '';
+  const pa = pctOf(pred.pa), res = matchResult(m, T);
+  return `<div class="pred ${res ? 'done' : ''}" data-pred="${mi}" title="Voittotodennäköisyys rankingin perusteella">
+    <span class="pa">${pa} %</span><span class="pbar" aria-hidden="true"><i style="width:${pa}%"></i></span><span class="pb">${100 - pa} %</span>
+    ${pred.unsure ? '<span class="muted small">epävarma</span>' : ''}
+    <span class="upset" ${isUpset(pred, res) ? '' : 'hidden'}>⚡ Yllätys!</span>
+  </div>`;
+}
+/* Turnauksen suurin yllätysvoitto: { names, score, chance } tai null. */
+function biggestUpset(h, preds = predsFor(h)) {
+  let best = null;
+  h.rounds.forEach(r => r.matches.forEach(m => {
+    const res = matchResult(m, h), pred = preds.get(m);
+    if (!isUpset(pred, res)) return;
+    const c = winnerChance(pred, res);
+    if (!best || c < best.chance) best = { chance: c, names: (res.aw ? m.a : m.b).map(id => nameIn(h.players, id)), score: res.txt(!res.aw) };
+  }));
+  return best;
+}
+const upsetText = u => `${u.names.join(' & ')} voittivat ${u.score}, ennuste ${pctOf(u.chance)} %`;
+
 const ratingOf = (ratings, name) => { const p = ratings.get(nameKey(name)); return p ? p.r : RATING_START; };
 
 function playerStats(key, seriesId) {
@@ -1982,6 +2089,8 @@ function renderPlayer() {
   const ratingPts = rp ? rp.hist.filter(x => !filter || (db.history.find(h => h.id === x.tid) || {}).seriesId === filter)
     .map(x => ({ y: Math.round(x.r), label: fmtShort(x.date) })) : [];
   const maxOf = Math.max(4, ...st.tours.map(t => t.of));
+  const ach = computeAchievements(), achP = ach.players.get(key);
+  const underdog = showPred() && achP ? achP.underdogWins : 0;
   app.innerHTML = `
   <div class="actions" style="margin:0 0 12px"><button id="backBtn">← Takaisin</button></div>
   <section class="card">
@@ -1994,14 +2103,14 @@ function renderPlayer() {
       <div><span class="kv">${pct(st.w, st.games)}</span><span class="kl">Ottelu-V-%</span></div>
       <div><span class="kv">${st.pg ? fmt1(st.pts / st.pg) : "–"}</span><span class="kl">Pist./ottelu</span></div>
     </div>
-    <p class="muted small" style="margin:8px 0 0">${st.games} ottelua: ${st.w} voittoa, ${st.d ? st.d + ' tasapeliä, ' : ''}${st.l} tappiota · ${podiums} mitalisijaa${st.finals ? ` · 🎾 loppuotteluita ${st.finals}, voittoja ${st.finalWins}` : ""}</p>
+    <p class="muted small" style="margin:8px 0 0">${st.games} ottelua: ${st.w} voittoa, ${st.d ? st.d + ' tasapeliä, ' : ''}${st.l} tappiota · ${podiums} mitalisijaa${st.finals ? ` · 🎾 loppuotteluita ${st.finals}, voittoja ${st.finalWins}` : ""}${underdog ? ` · ⚡ ${kpl(underdog, 'voitto', 'voittoa')} altavastaajana` : ''}</p>
     ${seriesIds.length ? `
     <div class="seg" style="margin-top:10px">
       <button data-pfilter="" class="${filter ? '' : 'on'}">Kaikki</button>
       ${seriesIds.map(id => `<button data-pfilter="${id}" class="${filter === id ? 'on' : ''}">${esc(seriesById(id).name)}</button>`).join('')}
     </div>` : ''}
   </section>
-  ${badgesHtml(computeAchievements(), key)}
+  ${badgesHtml(ach, key)}
   ${nT ? `
   <section class="card">
     <h2>Parhaat kumppanit ja vastustajat</h2>
@@ -2049,7 +2158,7 @@ function allMatches(tours) {
   for (const h of tours) h.rounds.forEach((r, ri) => r.matches.forEach(m => {
     const res = matchResult(m, h);
     if (!res) return;
-    out.push({ h, ri, A: m.a.map(id => nameIn(h.players, id)), B: m.b.map(id => nameIn(h.players, id)), ...res });
+    out.push({ h, ri, match: m, A: m.a.map(id => nameIn(h.players, id)), B: m.b.map(id => nameIn(h.players, id)), ...res });
   }));
   return out;
 }
@@ -2071,7 +2180,10 @@ const BADGES = [
   { id: 'regular', icon: '🎖️', title: 'Vakiokasvo', desc: '10 turnausta' },
   { id: "workhorse", icon: "🐎", title: "Työjuhta", desc: "50 ottelua" },
   { id: "final", icon: "🎾", title: "Finaalivoittaja", desc: "Voitti loppuottelun" },
+  { id: 'giant', icon: '⚡', title: 'Jättiläisen kaataja', desc: 'Voitti yllätysvoiton (ennuste alle 30 %)', pred: true },
 ];
+// Ennusteisiin perustuvat saavutukset näkyvät vain, kun otteluennusteet ovat käytössä
+const shownBadges = () => BADGES.filter(b => !b.pred || showPred());
 
 /* Ennätykset ja jokaisen pelaajan saavutukset yhdellä läpikäynnillä. */
 function computeAchievements() {
@@ -2080,10 +2192,11 @@ function computeAchievements() {
   const P = new Map(); // key -> { name, badges:Set, streak, best, tours, wins, games, podiumRun, partnerWins:Map }
   const pl = name => {
     const k = nameKey(name);
-    if (!P.has(k)) P.set(k, { key: k, name, badges: new Set(), streak: 0, best: 0, tours: 0, wins: 0, games: 0, podiumRun: 0, partnerWins: new Map() });
+    if (!P.has(k)) P.set(k, { key: k, name, badges: new Set(), streak: 0, best: 0, tours: 0, wins: 0, games: 0, podiumRun: 0, underdogWins: 0, partnerWins: new Map() });
     return P.get(k);
   };
-  const rec = { bigWin: null, bestTour: null, pairs: new Map() };
+  const rec = { bigWin: null, bestTour: null, upset: null, pairs: new Map() };
+  const preds = predictMatches(tours);
   for (const h of tours) {
     const rows = computeStandings(h);
     if (h.finalOf) {
@@ -2103,10 +2216,16 @@ function computeAchievements() {
     for (const m of allMatches([h])) {
       const aWin = m.aw, bWin = m.bw, margin = m.margin;
       if (margin > 0 && (!rec.bigWin || margin > rec.bigWin.margin)) rec.bigWin = { margin, m, h };
+      const pred = preds.get(m.match), chance = winnerChance(pred, m);
+      if (isUpset(pred, m) && (!rec.upset || chance < rec.upset.chance)) rec.upset = { chance, m, h };
       [[m.A, aWin, bWin], [m.B, bWin, aWin]].forEach(([team, won, lost]) => {
         team.forEach((n, i) => {
           const p = pl(n); p.games++;
-          if (won) { p.streak++; p.best = Math.max(p.best, p.streak); if (margin >= 2 / 3) p.badges.add('crush'); }
+          if (won) {
+            p.streak++; p.best = Math.max(p.best, p.streak); if (margin >= 2 / 3) p.badges.add('crush');
+            if (chance !== null && chance < 0.5) p.underdogWins++;
+            if (isUpset(pred, m)) p.badges.add('giant');
+          }
           else p.streak = 0;
           const mate = team[1 - i];
           if (won) { const c = (p.partnerWins.get(nameKey(mate)) || 0) + 1; p.partnerWins.set(nameKey(mate), c); if (c >= 5) p.badges.add('dreamteam'); }
@@ -2139,7 +2258,7 @@ function computeAchievements() {
   return {
     players: P,
     records: {
-      bigWin: rec.bigWin, bestTour: rec.bestTour, bestPair,
+      bigWin: rec.bigWin, bestTour: rec.bestTour, bestPair, upset: rec.upset,
       streak: top(p => p.best, 2), tourWins: top(p => p.wins), tours: top(p => p.tours), games: top(p => p.games),
       peak: top(p => Math.round(p.peak || 0), RATING_START + 1),
     },
@@ -2147,7 +2266,7 @@ function computeAchievements() {
 }
 const badgeIcons = (ach, name, max = 3) => {
   const p = ach.players.get(nameKey(name)); if (!p) return '';
-  const icons = BADGES.filter(b => p.badges.has(b.id)).reverse().slice(0, max).map(b => `<span title="${esc(b.title)}">${b.icon}</span>`).join('');
+  const icons = shownBadges().filter(b => p.badges.has(b.id)).reverse().slice(0, max).map(b => `<span title="${esc(b.title)}">${b.icon}</span>`).join('');
   return icons ? ` <span class="badges">${icons}</span>` : '';
 };
 
@@ -2160,6 +2279,7 @@ function recordsHtml(ach) {
     item('🏆', 'Eniten turnausvoittoja', R.tourWins && `${playerLink(R.tourWins.name)} · <b>${R.tourWins.v}</b>`),
     item('🔥', 'Pisin voittoputki', R.streak && `${playerLink(R.streak.name)} · <b>${R.streak.v} ottelua</b>`),
     item('💥', 'Suurin voitto', R.bigWin && `${mt(R.bigWin)}<div class="small muted">${fmtDay(R.bigWin.h.date)}</div>`),
+    item('⚡', 'Suurin yllätys', showPred() && R.upset && `${mt(R.upset)}<div class="small muted">${fmtDay(R.upset.h.date)} · ennuste ${pctOf(R.upset.chance)} %</div>`),
     item('🚀', 'Paras turnaus', R.bestTour && `${playerLink(R.bestTour.name)} · <b>${fmt1(R.bestTour.pts / R.bestTour.played)} p/ottelu</b><div class="small muted">${fmtDay(R.bestTour.h.date)} · ${R.bestTour.h.points} p ottelut</div>`),
     item('🤝', 'Paras pari', R.bestPair && `${esc(R.bestPair.names.join(' & '))} · <b>${Math.round(100 * R.bestPair.w / R.bestPair.g)} %</b> <span class="small muted">(${R.bestPair.g} ott.)</span>`),
     item('⭐', 'Korkein ranking', R.peak && `${playerLink(R.peak.name)} · <b>${R.peak.v}</b>`),
@@ -2171,12 +2291,13 @@ function recordsHtml(ach) {
 
 function badgesHtml(ach, key) {
   const p = ach.players.get(key);
-  const have = p ? p.badges : new Set();
+  const list = shownBadges();
+  const have = new Set(list.filter(b => p && p.badges.has(b.id)).map(b => b.id));
   return `
   <section class="card">
-    <h2>🏅 Saavutukset (${have.size}/${BADGES.length})</h2>
+    <h2>🏅 Saavutukset (${have.size}/${list.length})</h2>
     <div class="badge-grid">
-      ${BADGES.map(b => `<div class="badge ${have.has(b.id) ? 'got' : ''}" title="${esc(b.desc)}">
+      ${list.map(b => `<div class="badge ${have.has(b.id) ? 'got' : ''}" title="${esc(b.desc)}">
         <span class="bi">${b.icon}</span><span class="bt">${esc(b.title).replace(/(.{4,})(voittaja|mätön|voitto|temppu|kasvo|kunto|kiito)$/, '$1&shy;$2')}</span><span class="bd">${esc(b.desc)}</span></div>`).join('')}
     </div>
   </section>`;
@@ -2327,10 +2448,12 @@ function resultsText(h) {
   else {
     lines.push(h.finished ? '*Lopputulokset*' : `*Tilanne ${played}. kierroksen jälkeen*`, '');
     lines.push(...rows.map((r, i) => ten
-      ? `${medalEmoji(i)} ${r.name} – ${r.w}/${r.played} V · erät ${r.setsW}–${r.setsL} · pelit ${r.pts}–${r.against}`
-      : `${medalEmoji(i)} ${r.name} – ${r.pts} p (${r.w}/${r.played} V)`));
+      ? `${medalEmoji(placeOf(h, rows, i) - 1)} ${r.name} – ${r.w}/${r.played} V · erät ${r.setsW}–${r.setsL} · pelit ${r.pts}–${r.against}`
+      : `${medalEmoji(placeOf(h, rows, i) - 1)} ${r.name} – ${r.pts} p (${r.w}/${r.played} V)`));
   }
-  if (fin) lines.push('', `🎾 *Loppuottelu:* ${finalText(fin)}`);
+  const up = showPred() && !single && biggestUpset(h);
+  if (up) lines.push('', `⚡ Illan yllätys: ${upsetText(up)}`);
+  if (fin) lines.push('', `🎾 *Loppuottelu*${fin.finished ? '' : ' (kesken)'}`, `${fin.finished ? '🏆 ' : ''}${finalText(fin)}`);
   return lines.join('\n');
 }
 
@@ -2358,7 +2481,8 @@ function resultsImage(h) {
   const s = h.seriesId && seriesById(h.seriesId);
   const ten = isTennis(h), single = singleMatch(h);
   const fin = !ten && finalOf(h.id);
-  const W = 1080, PAD = 64, HEAD = 280, ROW = 86, FOOT = fin ? 160 : 110;
+  const up = showPred() && !single && biggestUpset(h);
+  const W = 1080, PAD = 64, HEAD = 280, ROW = 86, FOOT = (fin ? 260 : 110) + (up ? 70 : 0);
   const H = HEAD + rows.length * ROW + FOOT;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
@@ -2381,12 +2505,12 @@ function resultsImage(h) {
   rows.forEach((r, i) => {
     const y = top + i * ROW;
     if (i % 2 === 1) { g.fillStyle = '#f3f7fd'; g.fillRect(PAD - 24, y, W - 2 * PAD + 48, ROW); }
-    const cy = y + ROW / 2;
+    const cy = y + ROW / 2, k = placeOf(h, rows, i) - 1; // k = sija − 1 (tasatulokset jakavat sijan)
     g.beginPath(); g.arc(PAD + 26, cy, 26, 0, Math.PI * 2);
-    g.fillStyle = i < 3 ? medals[i] : '#dbe8fc'; g.fill();
-    g.fillStyle = i < 3 && i !== 2 ? '#000000' : i === 2 ? '#ffffff' : '#12233d';
-    g.font = font(800, 28); g.textAlign = 'center'; g.fillText(String(i + 1), PAD + 26, cy + 10);
-    g.textAlign = 'left'; g.fillStyle = '#12233d'; g.font = font(i === 0 ? 800 : 600, 38);
+    g.fillStyle = k < 3 ? medals[k] : '#dbe8fc'; g.fill();
+    g.fillStyle = k < 3 && k !== 2 ? '#000000' : k === 2 ? '#ffffff' : '#12233d';
+    g.font = font(800, 28); g.textAlign = 'center'; g.fillText(String(k + 1), PAD + 26, cy + 10);
+    g.textAlign = 'left'; g.fillStyle = '#12233d'; g.font = font(k === 0 ? 800 : 600, 38);
     g.fillText(fit(r.name, W - 2 * PAD - 420), PAD + 80, cy + 13);
     g.textAlign = 'right'; g.font = font(800, 40); g.fillStyle = '#1d5fd1';
     g.fillText(ten ? `${r.w} V` : `${r.pts} p`, W - PAD, cy + 14);
@@ -2395,7 +2519,16 @@ function resultsImage(h) {
     g.textAlign = 'left';
   });
   g.font = font(500, 28); g.fillStyle = '#586a84';
-  if (fin) { g.font = font(700, 30); g.fillStyle = "#12233d"; g.fillText(fit("🎾 Loppuottelu: " + finalText(fin), W - 2 * PAD), PAD, H - 96); }
+  if (up) {
+    g.fillStyle = '#12233d'; g.font = font(600, 30);
+    g.fillText(fit(`⚡ Illan yllätys: ${upsetText(up)}`, W - 2 * PAD), PAD, top - 10 + cardH + 56);
+  }
+  if (fin) {
+    const y0 = H - 236;
+    g.fillStyle = '#ffffff'; g.beginPath(); g.roundRect ? g.roundRect(PAD - 24, y0, W - 2 * PAD + 48, 140, 28) : g.rect(PAD - 24, y0, W - 2 * PAD + 48, 140); g.fill();
+    g.fillStyle = '#1d5fd1'; g.font = font(800, 30); g.fillText(fin.finished ? '🎾 Loppuottelu' : '🎾 Loppuottelu (kesken)', PAD, y0 + 50);
+    g.fillStyle = '#12233d'; g.font = font(700, 34); g.fillText(fit((fin.finished ? '🏆 ' : '') + finalText(fin), W - 2 * PAD), PAD, y0 + 104);
+  }
   g.font = font(500, 28); g.fillStyle = "#586a84";
   g.fillText(fit(`${fmtFormat(h)} · ${h.players.length} pelaajaa${single ? "" : " · " + kpl(played, "kierros", "kierrosta")}`, W - 2 * PAD), PAD, H - 46);
   return new Promise(res => c.toBlob(res, 'image/png'));
@@ -2455,9 +2588,14 @@ function openShare(title, text, imageFn, fileBase) {
 }
 
 function shareResults(hid) {
-  const h = db.history.find(x => x.id === hid);
+  let h = db.history.find(x => x.id === hid);
   if (!h) return;
-  openShare(h.finished ? 'Jaa tulokset' : 'Jaa tilanne', resultsText(h), () => resultsImage(h), `padel-tulokset-${(h.date || '').slice(0, 10)}`);
+  // loppuottelusta jaetaan sen turnauksen tulokset ja loppuottelu yhdessä
+  const parent = h.finalOf && db.history.find(x => x.id === h.finalOf);
+  if (parent) h = parent;
+  const both = !isTennis(h) && finalOf(h.id);
+  const title = both ? 'Jaa turnaus ja loppuottelu' : h.finished ? 'Jaa tulokset' : 'Jaa tilanne';
+  openShare(title, resultsText(h), () => resultsImage(h), `padel-tulokset-${(h.date || '').slice(0, 10)}`);
 }
 
 function exportDb() {

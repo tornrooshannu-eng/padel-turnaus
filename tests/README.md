@@ -2,7 +2,7 @@
 
 | Testi | Mitä | Aja |
 |---|---|---|
-| Yksikkötestit (`tests/unit/`) | Tennispisteet (`tennis.js`), sarjataulukko, sijoitukset ja ranking (`stats.js`), otteluohjelmat (`schedule.js`), noin sekunnissa | repon juuressa `npm test` |
+| Yksikkötestit (`tests/unit/`) | Tennispisteet (`tennis.js`), sarjataulukko, sijoitukset, ranking ja otteluennuste (`stats.js`), otteluohjelmat (`schedule.js`), noin sekunnissa | repon juuressa `npm test` |
 | Mutaatiotestaus (Stryker) | Kuinka hyvin yksikkötestit huomaavat virheitä | repon juuressa `npm run test:mutation` |
 | Pilvitesti (`tests/cloud.test.js`) | Porukat ja synkronointi selaimella Firebase-emulaattoria vastaan | `tests`-kansiossa `npm test` |
 
@@ -34,7 +34,7 @@ Ajo kestää noin 15–20 minuuttia (otteluohjelmien hakusilmukoita rikkovat mut
 | Tiedosto | Pistemäärä | Selvinneet |
 |---|---|---|
 | `tennis.js` (tennispisteet) | 94 % | 26, kaikki ekvivalentteja |
-| `stats.js` (sarjataulukko, sijat, ranking) | 99 % | 3, kaikki ekvivalentteja |
+| `stats.js` (sarjataulukko, sijat, ranking, otteluennuste) | 99,7 % | 1, ekvivalentti |
 | `schedule.js` (otteluohjelmat) | 86 % | 35: 26 ekvivalenttia, 9 hakustrategian muunnelmaa |
 
 Ekvivalentti mutantti ei muuta toimintaa, joten mikään testi ei voi huomata sitä. Selvinneet on todettu
@@ -45,7 +45,7 @@ pistelokeilla ja satunnaisilla turnaushistorioilla. Ne kertovat päällekkäises
   tuottaa saman tuloksen kuin tavallinen tiebreak-haara.
 - `setsToLog`: erävertailu ja pistelokin pituuden tarkistus (rivit 83–88) hylkäävät osin samat tapaukset.
 - `tennisMatchText`: lopetusmerkintä ei vaikuta tulostekstiin, vain voittajaan.
-- `stats.js`: `better`-funktion silmukan raja ja vertailu sekä `matchResult`-funktion nollalla jakamisen suoja.
+- `stats.js`: `matchResult`-funktion nollalla jakamisen suoja.
 - `schedule.js`: taukojen tasaisuuden pisteytys ohjelman valinnassa on tarpeeton (jokainen kierros valitsee tauot
   jo tasaisesti), `pickByes`-funktion viimeiset järjestysehdot ovat päällekkäisiä vakaan lajittelun kanssa, ja
   "sama joukkue" -ohitus on pelkkä nopeutus.
